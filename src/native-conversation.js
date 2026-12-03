@@ -1,21 +1,27 @@
+import { addAbortListener } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { codexProxyEnvironment, normalizeExecutionMode } from './network-settings.js'
+import { NATIVE_CODEX_EFFORTS } from './ultra-effort.js'
 
 const MODE_CLI = 'codex-cli'
 const BACKEND = 'https://chatgpt.com/backend-api/codex'
 const TOKEN_ENV = 'DSH_SUBSCRIPTION_CODEX_TOKEN'
 const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access']
-const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-const featuresOff = ['apps', 'plugins', 'browser_use', 'computer_use', 'hooks', 'multi_agent', 'multi_agent_v2']
+const featuresOff = ['apps', 'plugins', 'browser_use', 'computer_use', 'hooks', 'multi_agent_v2']
+const delegationInstructions = 'Ultra proactive delegation is active. The user enabled Ultra to request proactive delegation when useful. Use native subagents for bounded independent tasks and continue useful work in parallel. Collect their results before answering. Give each subagent a distinct scope, avoid overlapping edits, and follow the user’s limits. Handle simple tasks directly.'
 const imageExtensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 const serverEvents = new Set(['item/agentMessage/delta', 'item/completed', 'thread/tokenUsage/updated', 'turn/completed'])
 const configArgs = config => Object.entries(config).flatMap(([key, value]) => [
   '-c', key + '=' + JSON.stringify(value),
 ])
+
+export function nativeConversationMode(value, session) {
+  return session?.header?.origin === 'subagent' ? 'dsh' : normalizeExecutionMode(value)
+}
 
 function conversationInput(messages, instructions) {
   const images = new Map()
@@ -142,9 +148,111 @@ async function* appServerEvents(child, Transport, getTokens, prompt, imagePaths,
   }
 }
 
-export function createNativeConversation({ mode, agent, policy, loadRuntime, tokens, spawn, transportProxy, explicitProxy, instructions, readImage, homeRoot = tmpdir() }) {
+async function untilAborted(promise, signal) {
+  let listener
+  const cancelled = new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason)
+    else listener = addAbortListener(signal, () => reject(signal.reason))
+  })
+  try { return await Promise.race([promise, cancelled]) }
+  finally { listener?.[Symbol.dispose]() }
+}
+
+export function createNativeConversation({ mode, agent, policy, loadRuntime, tokens, spawn, transportProxy, explicitProxy, instructions, readImage,
+  ultraPreset, defaultEffort, homeRoot = tmpdir() }) {
   const lifetime = new AbortController()
   let active = 0
+  async function probe(selected, requestSignal) {
+    selected = normalizeExecutionMode(selected)
+    if (selected === 'dsh') return null
+    const caller = requestSignal ? AbortSignal.any([lifetime.signal, requestSignal]) : lifetime.signal
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(25_000)])
+    let home, runtime, child, stopping, available = false
+    const models = new Map()
+    active++
+    const cleanup = async () => {
+      if (home) await rm(home, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+      active--
+    }
+    // 'done' reports only the wrapper result; the managed range may still have descendants.
+    const stop = () => stopping ??= (async () => {
+      try { child.terminate() } catch {}
+      try { if (!await child.waitForExit(AbortSignal.timeout(5000))) return false }
+      catch { return false }
+      child = undefined
+      return true
+    })()
+    try {
+      signal.throwIfAborted()
+      await mkdir(homeRoot, { recursive: true })
+      home = await mkdtemp(join(homeRoot, 'dsh-codex-probe-'))
+      // All probe subprocesses use the same empty home and never receive subscription credentials.
+      const env = { CODEX_HOME: home, OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined, CODEX_ACCESS_TOKEN: undefined, [TOKEN_ENV]: undefined }
+      const launch = (argv, stdio, commandSignal = signal) => {
+        commandSignal.throwIfAborted()
+        stopping = undefined
+        return child = spawn({ argv, cwd: home, env, signal: commandSignal, graceMs: 1000, stdio })
+      }
+      const runPreflight = async (command, args, { timeout, maxBuffer } = {}) => {
+        const deadline = timeout ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal
+        const process = launch([command, ...args], { stdin: 'ignore', stdout: { maxBytes: maxBuffer ?? 1 }, stderr: { maxBytes: 4096 } }, deadline)
+        const result = await untilAborted(process.done, deadline)
+        if (!await stop() || result.exitCode !== 0) throw new Error('Codex preflight failed')
+        deadline.throwIfAborted()
+        if (!maxBuffer) return
+        const { text: stdout, lossy } = process.collected.stdout.readFrom(0)
+        if (lossy) throw new Error('Codex preflight output exceeded its limit')
+        return { stdout }
+      }
+      signal.throwIfAborted()
+      runtime = await untilAborted(loadRuntime(runPreflight), signal)
+      if (selected === MODE_CLI) {
+        const [command, wrapper] = runtime.argv
+        await runPreflight(command, [wrapper, 'exec', '--help'])
+        available = true
+      }
+      // The same executable exposes its local model list over stdio in both modes.
+      const process = launch(runtime.argv, { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+      let server
+      try {
+        void process.done.then(() => server?.close(), () => server?.close()).catch(() => {})
+        for (const stream of [process.stdin, process.stdout, process.stderr]) stream.on('error', () => {})
+        process.stderr.resume()
+        server = new runtime.Transport(process.stdout, process.stdin)
+        server.start()
+        await untilAborted(server.request('initialize', {
+          clientInfo: { name: 'dsh-codex-subscription', title: 'DSH Codex Subscription', version: '1' },
+        }, signal), signal)
+        server.notify('initialized')
+        available = true
+        const deadline = performance.now() + 5000
+        const modelsSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+        const seen = new Set()
+        let cursor
+        do {
+          const params = { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) }
+          const page = await untilAborted(server.request('model/list', params, modelsSignal), modelsSignal)
+          if (!Array.isArray(page?.data)) break
+          for (const value of page.data) {
+            const id = value?.model ?? value?.id
+            if (typeof id === 'string' && id && !models.has(id)) models.set(id, { id, name: value.displayName || id })
+          }
+          seen.add(cursor)
+          cursor = page.nextCursor
+        } while (!modelsSignal.aborted && performance.now() < deadline && typeof cursor === 'string' && cursor && !seen.has(cursor))
+      } finally { server?.close() }
+    } catch {
+      // Discovery is optional: keep the version and any models already read.
+    } finally {
+      if (!child || await stop()) await cleanup()
+      else {
+        // The RPC can finish while teardown continues; only confirmed exit releases maintenance.
+        void (async () => { if (await child.waitForExit()) await cleanup() })().catch(() => {})
+      }
+      caller.throwIfAborted()
+    }
+    return available ? { version: runtime.version, models: [...models.values()] } : null
+  }
   async function* run(selected, session, options) {
     const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal
     let child, home, output = '', started = false
@@ -155,6 +263,11 @@ export function createNativeConversation({ mode, agent, policy, loadRuntime, tok
       if (!SANDBOXES.includes(sandbox?.mode) || typeof sandbox.workspaceRoot !== 'string' || !isAbsolute(sandbox.workspaceRoot)) {
         throw new Error('The DSH workspace sandbox is unavailable for Codex mode.')
       }
+      const requested = options.reasoningEffort
+      const preset = requested === 'ultra' || (requested === undefined && defaultEffort?.() === 'ultra')
+        ? ultraPreset?.(options.model) : undefined
+      if (requested === 'ultra' && !preset) throw new Error('This account/model does not advertise Ultra.')
+      const effort = preset?.effectiveEffort ?? requested
       const { prompt, images } = conversationInput(options.messages, instructions?.())
       const runtime = await loadRuntime().catch(() => { throw new Error('Prepare the Codex runtime under Web & tools → Subtasks before using this mode.') })
       const getTokens = await tokens(signal).catch(() => { throw new Error('Sign in to ChatGPT in the subscription settings before using Codex mode.') })
@@ -172,7 +285,14 @@ export function createNativeConversation({ mode, agent, policy, loadRuntime, tok
       const cli = selected === MODE_CLI
       const config = {
         ...Object.fromEntries(featuresOff.map(name => ['features.' + name, false])),
-        ...(EFFORTS.includes(options.reasoningEffort) ? { model_reasoning_effort: options.reasoningEffort } : {}),
+        'agents.enabled': Boolean(preset),
+        'features.multi_agent': Boolean(preset),
+        ...(preset ? {
+          'agents.max_concurrent_threads_per_session': 2,
+          'agents.max_depth': 1,
+          developer_instructions: delegationInstructions,
+        } : {}),
+        ...(NATIVE_CODEX_EFFORTS.includes(effort) ? { model_reasoning_effort: effort } : {}),
         ...(sandbox.mode === 'workspace-write' ? { 'sandbox_workspace_write.network_access': false } : {}),
         ...(sandbox.mode === 'workspace-write' && sandbox.additionalWritableRoots?.length
           ? { 'sandbox_workspace_write.writable_roots': sandbox.additionalWritableRoots } : {}),
@@ -223,7 +343,7 @@ export function createNativeConversation({ mode, agent, policy, loadRuntime, tok
       yield { type: 'finish', reason: { kind: 'stop' } }
     } catch (error) {
       const message = signal.aborted ? 'Codex turn cancelled'
-        : error?.message && /^(?:Switch to DSH|The DSH workspace|Prepare the Codex|Sign in to ChatGPT|Codex (?:CLI|App Server))/u.test(error.message) ? error.message
+        : error?.message && /^(?:Switch to DSH|The DSH workspace|Prepare the Codex|Sign in to ChatGPT|This account\/model does not advertise Ultra|Codex (?:CLI|App Server))/u.test(error.message) ? error.message
           : 'Could not run the Codex turn. Check the runtime, selected model and proxy.'
       yield { type: 'finish', reason: { kind: signal.aborted ? 'aborted' : 'error', failure: { code: signal.aborted ? 'ABORTED' : 'CODEX_NATIVE_TURN_FAILED', message } } }
     } finally {
@@ -237,11 +357,12 @@ export function createNativeConversation({ mode, agent, policy, loadRuntime, tok
     }
   }
   return {
+    probe,
     stream(options, next) {
-      const selected = normalizeExecutionMode(mode())
-      if (selected === 'dsh' || options.provider !== 'openai-codex' || options.purpose !== undefined || !options.sessionId) return next()
+      if (options.provider !== 'openai-codex' || options.purpose !== undefined || !options.sessionId) return next()
       const session = agent()?.session
-      if (session?.id !== options.sessionId || session.header?.origin === 'subagent') return next()
+      const selected = nativeConversationMode(mode(), session)
+      if (selected === 'dsh' || session?.id !== options.sessionId) return next()
       return run(selected, session, options)
     },
     activeCount: () => active,

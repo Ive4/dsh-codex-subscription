@@ -17,7 +17,7 @@ const info = id => ({ id, reasoning: { defaultEffort: 'medium', efforts: ['low',
 const fixtureBlock = { type: 'text', text: 'synthetic answer' }
 const wireModel = { id: 'fixture', provider: 'openai-codex', api: 'openai-codex-responses', baseUrl: 'https://chatgpt.com/backend-api', reasoning: true }
 
-function fixture({ cache = false, canDelegate = true, hasPrompt = true, hasGuard = true, restored } = {}) {
+function fixture({ cache = false, canDelegate = true, hasPrompt = true, hasGuard = true, restored, nativeMode } = {}) {
   const listeners = new Map(), guards = [], wires = []
   let preference = 'auto', current, delegateAvailable = canDelegate, effective = 'max', prompt, tool = { name: 'subagent' }
   const session = restored ?? new Session('ultra-fixture')
@@ -30,6 +30,7 @@ function fixture({ cache = false, canDelegate = true, hasPrompt = true, hasGuard
   const ultra = createUltraExecutionPreset({
     catalog: { metadata: id => id === 'fixture' ? { ultra: { effectiveEffort: effective } } : undefined },
     resolveAgent: () => current, defaultEffort: () => preference,
+    nativeMode,
     delegations: () => delegateAvailable ? [{ name: 'subagent', definition: tool }] : [],
   })
   const dispose = ultra.install(ctx)
@@ -96,6 +97,22 @@ test('global Ultra default falls back on unsupported models and presets without 
   await h.run(undefined); assert.equal(h.wires.at(-1).reasoning.effort, 'medium')
   assert.equal(h.ultra.snapshot(h.agent), undefined)
   await assert.rejects(h.request('ultra'), /does not advertise|subagent tool/)
+  h.dispose()
+})
+
+test('native main modes offer Ultra without a DSH subagent tool or request guard', async () => {
+  let mode = 'codex-app-server'
+  const h = fixture({ canDelegate: false, hasGuard: false, nativeMode: () => mode })
+  const resolve = model => h.adapter.resolveModel('openai-codex', model)
+  assert.equal(h.ultra.supported('fixture'), true)
+  assert.equal((await resolve('fixture')).reasoning.efforts.at(-1).id, 'ultra')
+  assert.ok(!(await resolve('limited')).reasoning.efforts.some(effort => effort.id === 'ultra'))
+  await h.request('ultra')
+  assert.equal(h.ultra.snapshot(h.agent), undefined)
+  assert.deepEqual(h.guards, [])
+  mode = 'dsh'
+  assert.ok(!(await resolve('fixture')).reasoning.efforts.some(effort => effort.id === 'ultra'))
+  await assert.rejects(h.request('ultra'), /does not advertise/)
   h.dispose()
 })
 

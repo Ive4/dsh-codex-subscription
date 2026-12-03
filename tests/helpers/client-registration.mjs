@@ -21,7 +21,7 @@ finally { await bundle.close() }
 const catalog = JSON.parse(await readFile(new URL('../fixtures/dsh-slots-0.2.1-rc.2.json', import.meta.url), 'utf8'))
 
 /** Execute the real client entry; only its external services and mounted effects are replaced. */
-export function registerClient(remote = false, { imageSettings = {}, occupiedSlot, occupiedKeyedSlot } = {}) {
+export function registerClient(remote = false, { imageSettings = {}, occupiedSlot, occupiedKeyedSlot, composerDock = true } = {}) {
   const registry = new SlotCore(), entries = []
   const children = Object.fromEntries(catalog.slots.map(({ name, ...spec }) => [name, spec]))
   Object.assign(children, {
@@ -29,7 +29,13 @@ export function registerClient(remote = false, { imageSettings = {}, occupiedSlo
     'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
     'plugins.detail.actions': { kind: 'list', scope: 'root' },
   })
+  const dock = 'conversation.composer.dock'
+  if (composerDock) children[dock] = { kind: 'list', scope: 'session' }
   registry.register({ name: 'root', children }, () => null)
+  if (composerDock) {
+    registry.register({ name: dock, id: 'activity', order: 0 }, () => null)
+    registry.register({ name: dock, id: 'usage', order: 1 }, () => null)
+  }
   const otherRenderer = () => null
   const releaseOther = occupiedSlot ? registry.register({ name: occupiedSlot, priority: -10 }, otherRenderer)
     : occupiedKeyedSlot ? registry.register({ name: occupiedKeyedSlot.name, key: occupiedKeyedSlot.key, priority: occupiedKeyedSlot.priority ?? 0, registrant: occupiedKeyedSlot.registrant }, otherRenderer)
@@ -38,7 +44,7 @@ export function registerClient(remote = false, { imageSettings = {}, occupiedSlo
   const preference = { getSnapshot: () => imageSettings, subscribe: () => () => {} }
   const images = []
   const slots = scope => ({
-    inject(_name, ready) { ready() },
+    inject(name, ready) { if (name !== dock || composerDock) ready() },
     entries: name => registry.entries(name),
     subscribe: (name, callback) => registry.subscribe(name, callback),
     register(options, component) {
@@ -66,6 +72,9 @@ export function registerClient(remote = false, { imageSettings = {}, occupiedSlo
     './client-optional-slot.js': optionalSlot,
     './composer-attachment-native.js': { needsSubscriptionImageEnhancement, nativeComposerAttachments: () => undefined },
     './client-image-previews.jsx': { ComposerImagePreviews: () => null, MessageImagePreviews: () => null },
+    'react': { useLayoutEffect() {} },
+    './client-voice-call.jsx': { VoiceCallButton: function VoiceCallButton() {} },
+    './client-speed-shortcut.jsx': { CodexSpeedShortcut: function CodexSpeedShortcut() {} },
     './rpc-contract.js': { createSubscriptionRpcClient: () => rpc },
     './preference-controller.js': { createPreferenceController: () => preference },
     './account-status-controller.js': { createAccountStatusController: () => accountStatus },

@@ -1,7 +1,7 @@
 import { REQUEST_BLOCKED, isAccessFailureMessage } from './http-failure.js'
 import { PREFERENCE_FIELDS } from './preference-fields.js'
-import { DEFAULT_OPENAI_PROXY, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
-import { CONNECTOR_ACCOUNT_FIELD, MAX_CONNECTOR_ACCOUNT_LENGTH, OUTPUT_VERBOSITY_FIELD, SPEED_MODE_FIELD } from './settings-contract.js'
+import { DEFAULT_OPENAI_PROXY, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, normalizeExecutionMode, parseOpenAIProxy } from './network-settings.js'
+import { CONNECTOR_ACCOUNT_FIELD, FOOTER_QUOTA_ACCOUNT_FIELD, FOOTER_QUOTA_VISIBLE_FIELD, MAX_CONNECTOR_ACCOUNT_LENGTH, OUTPUT_VERBOSITY_FIELD, SPEED_MODE_FIELD, isFooterQuotaAccount } from './settings-contract.js'
 import { FETCH_ORDER_FIELD, FETCH_ORDER_RELOAD_REQUIRED, validateFetchOrder } from './fetch-order.js'
 import { normalizeSubagentModel } from './subagent-defaults.js'
 import { capabilityPatch } from './capability-settings.js'
@@ -31,7 +31,7 @@ export async function settlesLive(preferences, patch, signal, { attempts = 8, de
   return live()
 }
 
-export function createSubscriptionRpcHandler({ authHandler, usageReader, accountUsageReader, planHistoryReader, usageProfileReader, resetCreditService, preferences, sessionPreferences, defaultModel, runtimeManagement, remoteControl, desktopVoice, nativeVoice, voicePreview, composerPredictions, diagnosticsReader, modelCatalog, subagentCatalog, originalImages, resolveInheritedOriginal, closeConnections, onAccountChanged, onCleanupFailure }) {
+export function createSubscriptionRpcHandler({ authHandler, usageReader, accountUsageReader, planHistoryReader, usageProfileReader, resetCreditService, preferences, sessionPreferences, defaultModel, runtimeManagement, nativeConversation, remoteControl, desktopVoice, nativeVoice, voicePreview, composerPredictions, diagnosticsReader, modelCatalog, subagentCatalog, originalImages, resolveInheritedOriginal, closeConnections, onAccountChanged, onCleanupFailure }) {
   return async (endpoint, payload, signal) => {
     if (endpoint === 'predictions/models') {
       try {
@@ -174,6 +174,19 @@ export function createSubscriptionRpcHandler({ authHandler, usageReader, account
         return publicError('operation-error', 'Could not manage forecast cache')
       }
     }
+    if (endpoint === 'runtime/probe') {
+      const mode = normalizeExecutionMode(payload?.mode)
+      if (mode === 'dsh') return publicError('invalid-input', 'Invalid Codex runtime mode')
+      try {
+        signal.throwIfAborted()
+        const value = await nativeConversation?.probe(mode, signal)
+        signal.throwIfAborted()
+        return value ? { ok: true, value } : publicError('unavailable', 'Codex runtime is unavailable')
+      } catch (error) {
+        if (signal.aborted) throw error
+        return publicError('operation-error', 'Could not check Codex runtime')
+      }
+    }
     if (['runtime/status', 'runtime/install', 'runtime/remove', 'runtime/cancel'].includes(endpoint)) {
       try {
         signal.throwIfAborted()
@@ -306,6 +319,16 @@ export function createSubscriptionRpcHandler({ authHandler, usageReader, account
             }
             patch[ACCOUNT_FAILOVER_FIELD] = payload[ACCOUNT_FAILOVER_FIELD]
           }
+          if (Object.hasOwn(payload ?? {}, FOOTER_QUOTA_VISIBLE_FIELD)) {
+            const visible = payload[FOOTER_QUOTA_VISIBLE_FIELD]
+            if (typeof visible !== 'boolean') return publicError('invalid-input', 'Invalid footer quota visibility')
+            patch[FOOTER_QUOTA_VISIBLE_FIELD] = visible
+          }
+          if (Object.hasOwn(payload ?? {}, FOOTER_QUOTA_ACCOUNT_FIELD)) {
+            const account = payload[FOOTER_QUOTA_ACCOUNT_FIELD]
+            if (!isFooterQuotaAccount(account)) return publicError('invalid-input', 'Invalid footer quota account')
+            patch[FOOTER_QUOTA_ACCOUNT_FIELD] = account
+          }
           for (const [field, rule] of Object.entries(PREFERENCE_FIELDS)) {
             if (!Object.hasOwn(payload ?? {}, field)) continue
             if (!rule.choices.includes(payload[field])) return publicError('internal', rule.error)
@@ -397,6 +420,18 @@ export function createSubscriptionRpcHandler({ authHandler, usageReader, account
       } catch (error) {
         if (signal.aborted) throw error
         return publicError('internal', 'Could not read the usage of the signed-in accounts')
+      }
+    }
+    if (endpoint === 'usage/footer') {
+      const { account, force } = payload ?? {}
+      try {
+        signal?.throwIfAborted()
+        if (account !== undefined && !isFooterQuotaAccount(account)) return publicError('invalid-input', 'Invalid footer quota account')
+        if (force !== undefined && typeof force !== 'boolean') return publicError('invalid-input', 'Invalid footer quota refresh setting')
+        return { ok: true, value: await accountUsageReader.readFooter({ account, force, signal }) }
+      } catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') throw error
+        return publicError('internal', 'Could not read footer quota')
       }
     }
     if (endpoint === 'usage/history') {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { composerPredictionAccountKey, composerPredictionContext, createComposerPredictionController } from './composer-prediction-controller.js'
+import { canSendComposerPrediction, composerPredictionAccountKey, composerPredictionContext, createComposerPredictionController } from './composer-prediction-controller.js'
 import { attachPredictionLayout, predictionAnchor } from './composer-prediction-layout.js'
 
 export const PREDICTION_CSS = `
@@ -9,18 +9,24 @@ export const PREDICTION_CSS = `
 .codex-composer-prediction button{display:inline-block;pointer-events:auto;border:0;border-radius:4px;background:var(--dsw-alias-bg-l2,transparent);color:inherit;font:inherit;font-size:11px;line-height:1.4;padding:1px 5px;margin-inline-start:8px;vertical-align:baseline;white-space:nowrap;cursor:pointer}
 `
 
+function predictionMode(settings, inputActions) {
+  if (settings.composerNextStep === 'on' && typeof inputActions?.submit === 'function') return 'send'
+  return settings.composerPredictions === 'on' ? 'draft' : null
+}
+
 /** The disabled path owns neither DOM nor composer event listeners. */
 export function ComposerPrediction(props) {
   const settings = useSyncExternalStore(props.preference.subscribe, props.preference.getSnapshot)
-  if (settings.composerPredictions !== 'on' || typeof props.useInput !== 'function'
+  const mode = predictionMode(settings, props.inputActions)
+  if (!mode || typeof props.useInput !== 'function'
     || typeof props.useConversation !== 'function' || typeof props.inputActions?.captureInsertion !== 'function'
     || typeof props.inputActions?.insertText !== 'function' || typeof props.directory?.subscribe !== 'function'
     || typeof props.directory?.getSnapshot !== 'function' || typeof props.accountStatus?.subscribe !== 'function'
     || typeof props.accountStatus?.getSnapshot !== 'function') return null
-  return <ActiveComposerPrediction {...props} />
+  return <ActiveComposerPrediction {...props} mode={mode} />
 }
 
-function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus, useInput, inputActions, useConversation }) {
+function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus, useInput, inputActions, useConversation, preference, mode }) {
   const input = useInput(value => value)
   const conversation = useConversation(value => value)
   const selection = useSyncExternalStore(directory.subscribe, directory.getSnapshot)
@@ -29,12 +35,15 @@ function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus,
   const context = useMemo(() => composerPredictionContext(conversation?.views?.get('chat')), [conversation])
   const controller = useMemo(() => createComposerPredictionController(rpc), [rpc])
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const prediction = mode === 'send' && !canSendComposerPrediction(snapshot.prediction) ? null : snapshot.prediction
+  const actionLabel = t(mode === 'send' ? 'composerNextStepTab' : 'composerPredictionAccept')
   const marker = useRef(null)
   const layer = useRef(null)
   const [target, setTarget] = useState(null)
   const card = target?.card
   const editor = target?.editor
   const current = useRef(null)
+  const displayed = useRef(null)
   const [focused, setFocused] = useState(false)
   const composing = useRef(false)
   const compositionUntil = useRef(0)
@@ -51,11 +60,15 @@ function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus,
   })
   const refresh = () => controller.update(environment())
   const accept = () => {
-    const prediction = layer.current
+    const rendered = displayed.current
+    if (!rendered?.prediction || rendered.mode !== predictionMode(preference.getSnapshot(), inputActions)
+      || rendered.prediction !== controller.getSnapshot().prediction) return false
+    const overlay = layer.current
     const activeEditor = dom.current?.editor
-    if (!prediction?.isConnected || !activeEditor || activeEditor.offsetParent !== prediction.parentElement
-      || !prediction.getClientRects().length || getComputedStyle(prediction).visibility !== 'visible') return false
-    return controller.accept(inputActions, environment())
+    if (!overlay?.isConnected || !activeEditor || activeEditor.offsetParent !== overlay.parentElement
+      || !overlay.getClientRects().length || getComputedStyle(overlay).visibility !== 'visible') return false
+    const selection = directory.getSnapshot().current
+    return controller.accept(inputActions, { ...environment(), provider: selection?.provider, model: selection?.model }, rendered.mode)
   }
 
   useLayoutEffect(() => {
@@ -72,13 +85,14 @@ function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus,
     return () => observer.disconnect()
   }, [sessionId])
   useLayoutEffect(() => {
-    if (!snapshot.prediction || !focused || !accountKey || !target?.anchor || !layer.current) return
+    displayed.current = { mode, prediction }
+    if (!prediction || !focused || !accountKey || !target?.anchor || !layer.current) return
     const { editor, anchor } = target
     return attachPredictionLayout(editor, anchor, layer.current, nextAnchor => {
       setTarget(previous => previous?.editor === editor && previous.anchor === anchor
         ? { ...previous, anchor: nextAnchor } : previous)
     })
-  }, [snapshot.prediction, focused, accountKey, target])
+  }, [mode, prediction, focused, accountKey, target])
 
   useEffect(() => {
     if (!card || !editor) return
@@ -126,10 +140,10 @@ function ActiveComposerPrediction({ sessionId, rpc, t, directory, accountStatus,
   // is portalled into the editor's scrollport; the host editor is never moved.
   return <>
     <span ref={marker} hidden />
-    {snapshot.prediction && focused && accountKey && target?.anchor && createPortal(
+    {prediction && focused && accountKey && target?.anchor && createPortal(
       <div ref={layer} className="codex-composer-prediction">
-        <span aria-hidden="true">{snapshot.prediction}</span>
-        <button type="button" aria-label={t('composerPredictionAccept')} title={t('composerPredictionAccept')} onPointerDown={event => event.preventDefault()} onClick={accept}>Tab</button>
+        <span aria-hidden="true">{prediction}</span>
+        <button type="button" aria-label={actionLabel} title={actionLabel} onPointerDown={event => event.preventDefault()} onClick={accept}>{mode === 'send' ? actionLabel : 'Tab'}</button>
       </div>, target.anchor)}
   </>
 }

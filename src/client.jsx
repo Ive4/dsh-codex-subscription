@@ -20,14 +20,14 @@ import { createDefaultModelController } from './default-model-controller.js'
 import { createAccountStatusController } from './account-status-controller.js'
 import { NS, CHANNEL, unwrap } from './client-shared.js'
 import { createSubscriptionRpcClient } from './rpc-contract.js'
-import { CodexComposerQuota } from './client-composer-quota.jsx'
+import { CodexFooterQuota, createFooterQuotaController } from './client-footer-quota.jsx'
 import { CodexSpeedShortcut } from './client-speed-shortcut.jsx'
 import { CodexModelOptionsOverlay, CodexModelSelect, CodexNativeModelOptions, CodexModelLabel, createModelOptionsMenu } from './client-model-select.jsx'
 import { registerLegacyModelPicker, watchComposerModelPickerConflict } from './client-model-picker-slot.js'
 import { quotaUsageController } from './client-quota.jsx'
 import { VoiceCallButton } from './client-voice-call.jsx'
 import { CodexSection, ProjectAction } from './client-section.jsx'
-import { registerSubscriptionSettings, subscriptionSettingsOpener } from './subscription-settings-entry.js'
+import { registerSubscriptionSettings } from './subscription-settings-entry.js'
 import { registerOptionalKeyedSlot, registerOptionalSingleSlot } from './client-optional-slot.js'
 import { createClientIncidentDiagnostics, selectWithDiagnostics } from './client-incident-diagnostics.js'
 import { createHostDiagnostics } from './diagnostic-host.js'
@@ -42,7 +42,7 @@ export const inject = [
 function ComposerRight(props) {
   const { sessionId, optionsMenu } = props
   useLayoutEffect(() => () => optionsMenu.clearSession(sessionId), [optionsMenu, sessionId])
-  return <><CodexComposerQuota {...props} /><VoiceCallButton {...props} /><CodexSpeedShortcut {...props} /></>
+  return <><VoiceCallButton {...props} /><CodexSpeedShortcut {...props} /></>
 }
 
 export function apply(ctx) {
@@ -92,6 +92,7 @@ export function apply(ctx) {
     })
   }, 'codex-subscription: image controls')
   const accountStatus = createAccountStatusController(rpc)
+  const footerQuota = createFooterQuotaController(rpc, preference, accountStatus)
   ctx.effect(() => {
     void preference.load()
     void accountStatus.load()
@@ -99,6 +100,7 @@ export function apply(ctx) {
       optionsMenu.set(undefined)
       sessionPreferences.reload()
       quotaUsage.invalidate()
+      footerQuota.invalidate()
       void preference.load()
       void preference.refreshModels()
       void accountStatus.reload()
@@ -121,15 +123,19 @@ export function apply(ctx) {
     name: 'shell.overlay', id: 'codex-subscription-image-viewer', order: 20,
     inject: () => ({ service: imageViewer, t }),
   }, DeferredImageViewer))
+  // Optional on older hosts. A separate list entry leaves both native statistics pills in place.
+  ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+    name: 'conversation.composer.dock', id: 'codex-subscription-footer-quota', order: -1,
+    inject: () => ({ preference, accountStatus, footerQuota, t }),
+  }, CodexFooterQuota))
   const sessions = ctx.get('sessions')
-  // The quota readout and the voice button sit in the composer's right slot. They register on the root context, like the
-  // composer's other entries, so DSH's composer always finds them (a session scope can be a different slot registry).
+  // Voice and speed shortcuts use the root right slot; account quota uses the separate statistics dock.
   const rootDirectories = ctx.get('modelDirectories')
   // The host's directory service reads remote.session from the context that asked for it; the root context does not inject it,
   // so once the session-scoped install below has run, its instance is the one to use.
   let scopedDirectories
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
-    name: 'conversation.input.right', id: 'codex-subscription-quota', order: 15,
+    name: 'conversation.input.right', id: 'codex-subscription-composer-actions', order: 15,
     locale: NS,
     inject: sessionId => ({
       sessionId,
@@ -139,7 +145,6 @@ export function apply(ctx) {
       preference,
       rpc: rpc,
       t,
-      openSettings: subscriptionSettingsOpener(ctx),
       directory: (scopedDirectories ?? rootDirectories).directoryFor(sessionId).store,
     }),
   }, ComposerRight))

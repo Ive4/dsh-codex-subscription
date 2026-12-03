@@ -64,6 +64,12 @@ const sameDraft = (a, b) => a?.sessionId === b?.sessionId && a?.model === b?.mod
 const contextKey = value => value?.enabled === true && value.accountKey && value.sessionId && value.context
   ? JSON.stringify([value.accountKey, value.sessionId, value.provider, value.model, value.context.turnId]) : undefined
 
+export function canSendComposerPrediction(prediction) {
+  // DSH strips reserved reference placeholders on insertion and treats a leading slash as a command.
+  const text = prediction?.replace(/[\uE100-\uE11D\uFFFC]/gu, '').trim()
+  return Boolean(text && !text.startsWith('/'))
+}
+
 /** One cancellable prediction per completed turn; late work cannot edit or revive a draft. */
 export function createComposerPredictionController(rpc, { now = Date.now } = {}) {
   let snapshot = EMPTY
@@ -144,14 +150,16 @@ export function createComposerPredictionController(rpc, { now = Date.now } = {})
     },
     update,
     cancel: clear,
-    accept(inputActions, current) {
+    accept(inputActions, current, mode = 'draft') {
       if (disposed || !snapshot.prediction || !eligible(current) || !sameDraft(anchor, current)) return false
+      if (mode === 'send' && (typeof inputActions.submit !== 'function' || !canSendComposerPrediction(snapshot.prediction))) return false
       const span = inputActions.captureInsertion()
       if (span.draftRev !== anchor.span.draftRev || span.start !== anchor.span.start || span.end !== anchor.span.end) { clear(); return false }
       const prediction = snapshot.prediction
       clear()
       if (!inputActions.insertText(prediction, span)) return false
       inputActions.persistDraft?.()
+      if (mode === 'send') inputActions.submit()
       return true
     },
     dispose() {

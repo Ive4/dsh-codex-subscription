@@ -164,6 +164,39 @@ test('acceptance only inserts through the captured public span, persists once an
   controller.dispose()
 })
 
+test('next-step acceptance submits through the host once after inserting and persisting the suggestion', async () => {
+  const controller = createComposerPredictionController({ call: async () => result('Run the tests') })
+  const current = state(), calls = []
+  const actions = {
+    captureInsertion: () => current.span,
+    insertText: (text, span) => { calls.push(['insert', text, span]); return true },
+    persistDraft: () => calls.push(['persist']),
+    submit: () => calls.push(['submit']),
+  }
+  controller.update(current); await tick()
+  assert.equal(controller.accept(actions, current, 'send'), true)
+  assert.deepEqual(calls, [['insert', 'Run the tests', current.span], ['persist'], ['submit']])
+  assert.equal(controller.accept(actions, current, 'send'), false)
+  assert.equal(calls.length, 3)
+  controller.dispose()
+})
+
+test('next-step acceptance does not submit slash commands or rejected insertions', async () => {
+  for (const text of ['/clear', '\ufffc /clear', 'Run the tests']) {
+    const controller = createComposerPredictionController({ call: async () => result(text) })
+    const current = state()
+    const actions = {
+      captureInsertion: () => current.span,
+      insertText: () => { assert.equal(text, 'Run the tests'); return false },
+      persistDraft: () => assert.fail('failed insertion must not persist'),
+      submit: () => assert.fail('failed insertion must not submit'),
+    }
+    controller.update(current); await tick()
+    assert.equal(controller.accept(actions, current, 'send'), false)
+    controller.dispose()
+  }
+})
+
 test('undoing or clearing an unsent accepted draft restores the same cached suggestion without another RPC', async () => {
   let calls = 0
   const controller = createComposerPredictionController({ call: async () => { calls++; return result('Tomorrow?') } })

@@ -27,7 +27,7 @@ test('preparation checks the dedicated CLI without shell or PATH and supports re
     let fail = true, calls = 0
     const run = async (command, argv, options) => {
       calls++; assert.equal(command,process.execPath); assert.equal(argv[0],wrapper)
-      assert.equal(options.windowsHide,true); assert.equal(options.timeout,10000); assert.equal(options.shell,undefined)
+      assert.deepEqual(options, { timeout: 10000, maxBuffer: argv[1] === '--version' ? 4096 : 16384, windowsHide: true })
       if (fail) throw Error('offline or missing binary')
       if (argv[1] === 'app-server') { assert.deepEqual(argv.slice(1), ['app-server','--help']); return {stdout:'--listen <URL>'} }
       assert.equal(argv[1],'--version')

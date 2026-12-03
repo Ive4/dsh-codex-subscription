@@ -54,6 +54,8 @@ export function predictionText(sse) {
   return result.suggestion.trim() || null
 }
 
+export const composerPredictionsEnabled = settings => settings.composerPredictions === 'on' || settings.composerNextStep === 'on'
+
 /** Optional, isolated next-message inference. Never runs tools or mutates the source conversation. */
 export function createComposerPredictions({ fetch, credentials, enabled, modelAvailable, userAgent, now = Date.now, base = BASE, timeoutMs = 30_000 }) {
   const requests = createSharedRequests(), results = new Map()

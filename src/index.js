@@ -46,7 +46,7 @@ import { openCodexAuthUrl } from './external-url.js'
 import { CodexLoginCoordinator, createCodexRpcHandler } from './login-coordinator.js'
 import { createCodexNetworkTransport } from './oauth-network.js'
 import { EXECUTION_MODE_FIELD, normalizeExecutionMode, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy, readOpenAIProxySettings } from './network-settings.js'
-import { createNativeConversation } from './native-conversation.js'
+import { createNativeConversation, nativeConversationMode } from './native-conversation.js'
 import { createSubagentTokens } from './subagent-auth.js'
 import { createModels, openaiCodexProvider, openaiCodexSubscriptionProvider } from './pi-ai-runtime.js'
 import { createOfficialModelCatalog, latestCodexLuna, withModelCatalogReady } from './model-catalog.js'
@@ -77,6 +77,7 @@ import { hostDshVersion } from './subagent-runtime.js'
 import { createDiagnosticOperations } from './diagnostic-operations.js'
 import { VOICE_CALL_FIELD, VOICE_VOICE_FIELD, VOICE_LANGUAGE_FIELD, normalizeVoiceCall, normalizeVoiceVoice, normalizeVoiceLanguage, AUTO_QUOTA_RETRY_FIELD, CONNECTORS_FIELD, normalizeConnectorMode, CONTEXT_MODE_FIELD, contextModelGroups, CUSTOM_CONTEXT_MODEL_CAPS, CUSTOM_CONTEXT_MODEL_DEFAULTS, CUSTOM_CONTEXT_MODEL_FIELDS, CUSTOM_CONTEXT_WINDOW_FIELD, DEFAULT_AUTO_QUOTA_RETRY, DEFAULT_CUSTOM_CONTEXT_WINDOW, DISABLED_MODELS_FIELD, INPUT_IMAGE_DETAIL_FIELD, REASONING_SUMMARY_FIELD, normalizeReasoningSummary, RETRY_POLICY_FIELD, normalizeRetryPolicy, STREAM_IDLE_TIMEOUT_MINUTES_FIELD, LEGACY_QUICK_QUOTA_FIELD, normalizeAutoQuotaRetry, normalizeDisabledModels, normalizeInputImageDetail, normalizeQuickQuotaMode, normalizeOutputVerbosity, normalizeStreamIdleTimeoutMinutes, QUICK_QUOTA_MODE_FORECAST, QUICK_QUOTA_MODE_FIELD, OUTPUT_VERBOSITY_FIELD, SEARCH_PROVIDER_AUTO, SEARCH_PROVIDER_CODEX, SEARCH_PROVIDER_DSH, SEARCH_PROVIDER_FIELD, SPEED_MODE_FIELD, SPEED_SHORTCUT_FIELD, normalizeSpeedShortcut, normalizeComposerModelPicker, normalizeContextMode, normalizeCustomContextWindow, supportsCodexFastMode, ACCOUNT_FAILOVER_FIELD, DEFAULT_ACCOUNT_FAILOVER, normalizeAccountFailover } from './settings-contract.js'
 import { CONNECTOR_ACCOUNT_FIELD, DEFAULT_CONNECTOR_ACCOUNT, MAX_CONNECTOR_ACCOUNT_LENGTH } from './settings-contract.js'
+import { DEFAULT_FOOTER_QUOTA_ACCOUNT, DEFAULT_FOOTER_QUOTA_VISIBLE, FOOTER_QUOTA_ACCOUNT_FIELD, FOOTER_QUOTA_VISIBLE_FIELD, normalizeFooterQuotaAccount, normalizeFooterQuotaVisible } from './settings-contract.js'
 import { createCodexUsageReader } from './usage.js'
 import { accountCredentialStore, createAccountUsageReader } from './account-usage.js'
 import { createPlanHistoryReader } from './plan-history.js'
@@ -107,7 +108,7 @@ const REQUEST_IMAGE_MAX_BYTES = 1024 * 1024
 import { CUSTOM_INSTRUCTIONS_FIELD, CUSTOM_INSTRUCTIONS_LIMIT } from './settings-contract.js'
 import { createSubscriptionRpcHandler } from './subscription-rpc.js'
 import { createVoicePreview } from './voice-preview.js'
-import { createComposerPredictions } from './composer-predictions.js'
+import { composerPredictionsEnabled, createComposerPredictions } from './composer-predictions.js'
 import { withEndCallTool } from './voice-tools.js'
 import { createNativeVoiceHost } from './voice-native-host.js'
 export { createSubscriptionRpcHandler } from './subscription-rpc.js'
@@ -171,6 +172,8 @@ const settingsFields = {
   ...Object.fromEntries(QUOTA_THRESHOLD_FIELDS.map(key => [key, z.number().step(1).min(1).max(100).default(20)])),
   [QUOTA_ALERTS_FIELD]: z.union(QUOTA_ALERT_MODES).default('important'),
   [LEGACY_QUICK_QUOTA_FIELD]: z.boolean(),
+  [FOOTER_QUOTA_VISIBLE_FIELD]: z.boolean().default(DEFAULT_FOOTER_QUOTA_VISIBLE),
+  [FOOTER_QUOTA_ACCOUNT_FIELD]: z.string().max(36).default(DEFAULT_FOOTER_QUOTA_ACCOUNT),
   [CUSTOM_CONTEXT_WINDOW_FIELD]: z.number().step(1).min(128_000).max(1_000_000).default(DEFAULT_CUSTOM_CONTEXT_WINDOW),
   ...Object.fromEntries(Object.entries(CUSTOM_CONTEXT_MODEL_FIELDS).map(([modelKey, field]) => [field, z.number().step(1).min(128_000).max(CUSTOM_CONTEXT_MODEL_CAPS[modelKey]).default(CUSTOM_CONTEXT_MODEL_DEFAULTS[modelKey])])),
 }
@@ -235,10 +238,14 @@ export function apply(ctx, config = {}) {
     modelSelection: () => ctx.get?.('subagentModelSelection')?.current(),
     projections: () => ctx.get?.('sessionProjections'),
   })
+  const currentAgent = () => ctx.get?.('agents')?.currentInitiator?.()
+  const executionMode = () => settings.get()[EXECUTION_MODE_FIELD]
+  const defaultEffort = () => settings.get()[DEFAULT_REASONING_EFFORT_FIELD]
   const ultra = createUltraExecutionPreset({
     catalog: modelCatalog,
-    resolveAgent: () => ctx.get?.('agents')?.currentInitiator?.(),
-    defaultEffort: () => settings.get()[DEFAULT_REASONING_EFFORT_FIELD],
+    resolveAgent: currentAgent,
+    defaultEffort,
+    nativeMode: agent => nativeConversationMode(executionMode(), agent?.session),
   })
   ctx.inject(['systemPrompt'], scope => scope.effect(() => {
     const dispose = ultra.install(scope)
@@ -361,6 +368,7 @@ export function apply(ctx, config = {}) {
         reviewModel: settings.get().reviewModel ?? 'session',
         remoteControl: settings.get().remoteControl ?? 'off',
         composerPredictions: settings.get().composerPredictions === 'on' ? 'on' : 'off',
+        composerNextStep: settings.get().composerNextStep === 'on' ? 'on' : 'off',
         composerModelPicker: normalizeComposerModelPicker(settings.get().composerModelPicker),
         otherModels: settings.get().otherModels === 'off' ? 'off' : 'on',
         subagentBackend: settings.get().subagentBackend ?? 'dsh',
@@ -374,6 +382,8 @@ export function apply(ctx, config = {}) {
           settings.get()[QUICK_QUOTA_MODE_FIELD],
           settings.get()[LEGACY_QUICK_QUOTA_FIELD],
         ),
+        [FOOTER_QUOTA_VISIBLE_FIELD]: normalizeFooterQuotaVisible(settings.get()[FOOTER_QUOTA_VISIBLE_FIELD]),
+        [FOOTER_QUOTA_ACCOUNT_FIELD]: normalizeFooterQuotaAccount(settings.get()[FOOTER_QUOTA_ACCOUNT_FIELD]),
         [SEARCH_PROVIDER_FIELD]: settings.get()[SEARCH_PROVIDER_FIELD],
         [FETCH_PROVIDER_FIELD]: normalizeFetchProvider(settings.get()[FETCH_PROVIDER_FIELD]),
         ...(nativeWebSettings() ? {
@@ -638,12 +648,13 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => settings.watch((value, previous) => hiddenDirectory.settingsChanged(normalizeDisabledModels(value[DISABLED_MODELS_FIELD]), normalizeDisabledModels(previous[DISABLED_MODELS_FIELD]))), 'codex-subscription: hidden model directory')
   ctx.effect(() => ctx.on?.('session/event', (_session, event) => { if (event?.type === 'request/context') hiddenDirectory.dependenciesChanged() }), 'codex-subscription: hidden model dependencies')
   ctx.effect(() => settings.watch((value, previous) => {
-    if (normalizeDefaultReasoningEffort(value[DEFAULT_REASONING_EFFORT_FIELD]) !== normalizeDefaultReasoningEffort(previous[DEFAULT_REASONING_EFFORT_FIELD])) ctx.llm.emitAdaptersUpdated?.()
-  }), 'codex-subscription: default reasoning effort')
+    if (normalizeDefaultReasoningEffort(value[DEFAULT_REASONING_EFFORT_FIELD]) !== normalizeDefaultReasoningEffort(previous[DEFAULT_REASONING_EFFORT_FIELD]) ||
+      normalizeExecutionMode(value[EXECUTION_MODE_FIELD]) !== normalizeExecutionMode(previous[EXECUTION_MODE_FIELD])) ctx.llm.emitAdaptersUpdated?.()
+  }), 'codex-subscription: reasoning options')
   ctx.effect(() => {
     const lifetime = new AbortController()
     const defaults = withDefaultReasoningEffort(ultra.wrapAdapter(observeAdapter(reasoning.wrapAdapter(compaction.wrapAdapter(provider.wrapRetryAdapter(adapter))), provider)), {
-      preference: () => settings.get()[DEFAULT_REASONING_EFFORT_FIELD],
+      preference: defaultEffort,
       modelDefault: id => modelCatalog.metadata(id)?.defaultReasoningEffort,
     })
     const readyAdapter = withModelCatalogReady(hiddenDirectory.wrap(defaults), modelCatalog, { signal: lifetime.signal })
@@ -657,14 +668,15 @@ export function apply(ctx, config = {}) {
       modelCatalog.clear()
     }
   }, 'codex-subscription: official model catalog')
-  const currentAgent = () => ctx.get?.('agents')?.currentInitiator?.()
   const nativeConversation = createNativeConversation({
-    mode: () => settings.get()[EXECUTION_MODE_FIELD],
+    mode: executionMode,
     agent: currentAgent,
+    defaultEffort,
+    ultraPreset: id => modelCatalog.metadata(id)?.ultra,
     policy: session => ctx.get?.('sandboxPolicy')?.resolve({ session }),
-    loadRuntime: async () => {
+    loadRuntime: async run => {
       if (runtimeManagement.blocked()) throw new Error('Codex runtime is in maintenance')
-      return loadSubagentRuntime({ cli: subagentCli })
+      return loadSubagentRuntime({ cli: subagentCli, run })
     },
     tokens: signal => createSubagentTokens({ resolveAuth, store, refresh: provider.auth.oauth.refresh, signal }),
     spawn: spec => ctx.get('subprocess').spawn(spec),
@@ -1045,6 +1057,7 @@ export function apply(ctx, config = {}) {
     fetch: (input, init) => network.fetch('quota', input, init),
     expirySkewMs: OAUTH_EXPIRY_SKEW_MS,
     activeReader: baseUsageReader,
+    getFooterQuotaAccount: () => settings.get()[FOOTER_QUOTA_ACCOUNT_FIELD],
   })
   const desktopVoice = withEndCallTool(remoteBridge.desktopVoice, tool => ctx.tools.register(tool))
   const nativeVoice = createNativeVoiceHost({ desktopVoice, log: diagnosticLog })
@@ -1060,10 +1073,10 @@ export function apply(ctx, config = {}) {
     fetch: (input, init) => network.fetch('predictions', input, init, { standardHttps: true }),
     credentials: signal => readSubscriptionCredentials(resolveAuth, options => store.read(PROVIDER, { ...options, signal }), signal),
     modelAvailable: id => provider.getModels().some(model => model.id === id),
-    enabled: () => settings.get().composerPredictions === 'on', userAgent: USER_AGENT,
+    enabled: () => composerPredictionsEnabled(settings.get()), userAgent: USER_AGENT,
   })
   ctx.effect(() => () => composerPredictions.clear())
-  ctx.effect(() => settings.watch(value => { if (value.composerPredictions !== 'on') composerPredictions.clear() }))
+  ctx.effect(() => settings.watch(value => { if (!composerPredictionsEnabled(value)) composerPredictions.clear() }))
   // Account-pool failover runs ahead of the quota-reset wait: when another account
   // can serve the turn right now, waiting hours for this one to reset is the wrong
   // answer. It only owns the decision; the switch and its cache invalidation stay
@@ -1175,6 +1188,7 @@ export function apply(ctx, config = {}) {
     sessionPreferences: { ...sessionPrefs, resolve: resolvePreferenceSession },
     defaultModel,
     runtimeManagement,
+    nativeConversation,
     remoteControl,
     desktopVoice,
     nativeVoice,

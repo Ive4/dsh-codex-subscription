@@ -25,10 +25,24 @@ export function ComposerPredictionPreference({ preference, t, rpc, active, accou
   return <div className="codexSubscriptionPreference">
     <div className="codexSubscriptionPreferenceCopy">
       <SettingsLabel description={help}>{t('composerPredictions')} <small>Beta</small></SettingsLabel>
-      {snapshot.status === 'ready' ? <span className="codexSubscriptionPreferenceHint">{t(`state_predictions_${snapshot.composerPredictions === 'on' ? 'on' : 'off'}`)}</span> : null}
+      {snapshot.status === 'ready' && snapshot.composerNextStep !== 'on' ? <span className="codexSubscriptionPreferenceHint">{t(`state_predictions_${snapshot.composerPredictions === 'on' ? 'on' : 'off'}`)}</span> : null}
     </div>
     <Switch checked={snapshot.composerPredictions === 'on'} label={t('composerPredictions')}
       disabled={snapshot.status !== 'ready' || !snapshot.writable || snapshot.saving}
       onChange={on => { void preference.set({ composerPredictions: on ? 'on' : 'off' }) }} />
+  </div>
+}
+
+export function ComposerNextStepPreference({ preference, t }) {
+  const snapshot = usePreferenceSnapshot(preference)
+  const enabled = snapshot.composerNextStep === 'on'
+  return <div className="codexSubscriptionPreference">
+    <div className="codexSubscriptionPreferenceCopy">
+      <SettingsLabel description={t('composerNextStepHint')}>{t('composerNextStep')}</SettingsLabel>
+      {enabled && <span className="codexSubscriptionPreferenceHint">{t('composerNextStepTab')}</span>}
+    </div>
+    <Switch checked={enabled} label={t('composerNextStep')}
+      disabled={snapshot.status !== 'ready' || !snapshot.writable || snapshot.saving}
+      onChange={on => { void preference.set({ composerNextStep: on ? 'on' : 'off' }) }} />
   </div>
 }

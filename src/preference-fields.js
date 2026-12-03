@@ -19,6 +19,7 @@ export const PREFERENCE_FIELDS = Object.freeze({
   reasoningCache: { choices: ['off', 'on', 'sol'], default: 'on', error: 'Invalid reasoning cache preference' },
   [DEFAULT_REASONING_EFFORT_FIELD]: { choices: DEFAULT_REASONING_EFFORTS, default: DEFAULT_REASONING_EFFORT, error: 'Invalid default reasoning effort' },
   composerPredictions: { choices: ['off', 'on'], default: 'off', error: 'Invalid input prediction setting' },
+  composerNextStep: { choices: ['off', 'on'], default: 'off', error: 'Invalid next-step suggestion setting' },
   composerModelPicker: { choices: COMPOSER_MODEL_PICKER_MODES, default: 'auto', error: 'Invalid composer model picker' },
   connectionMode: { choices: ['sse', 'websocket'], default: 'sse', error: 'Invalid connection mode' },
   [EXECUTION_MODE_FIELD]: { choices: EXECUTION_MODES, default: 'dsh', error: 'Invalid Codex execution mode' },

@@ -7,7 +7,7 @@
 | I want to… | Where to start |
 | --- | --- |
 | Install, sign in again or diagnose an account error | [Install](../README.en.md#install) · [Sign-in and quota status](#sign-in-and-quota-status) |
-| Show remaining quota or use a reset | [Composer quota](#composer-quota) · [Quota reset](#quota-reset) |
+| Show remaining quota or use a reset | [Conversation footer quota](#composer-quota) · [Quota reset](#quota-reset) |
 | Pick a search source or use a connected app | [Web search](#web-search) · [ChatGPT connectors](#connectors) |
 | Set an OpenAI proxy or switch the main conversation runtime | [Network settings](#network-settings) |
 | Change response speed or use Tab to fill a draft | [Codex speed](#codex-speed) · [Input predictions](#predictions) |
@@ -21,7 +21,7 @@
 
 ### Network settings
 
-Open **Settings → Codex Subscription → Network**. **OpenAI proxy** defaults to `http://127.0.0.1:7890` and starts off. Turn it on to give that address priority for OpenAI and ChatGPT requests. The proxy must be reachable from the machine running DSH. Turning it off keeps the address and returns to the environment or system proxy settings. Edit the HTTP or HTTPS address while it is off to use the new address when you turn it on.
+Open **Settings → Codex Subscription → Network**. **OpenAI proxy** defaults to `http://127.0.0.1:7890` and starts off. Turn it on to give that address priority for OpenAI and ChatGPT requests. The proxy must be reachable from the machine running DSH. Turning it off keeps the address and returns to the environment or system proxy settings. You can edit the HTTP or HTTPS address whether the proxy is on or off. Click **Save** next to the address to apply the change without toggling the proxy.
 
 **Main conversation mode** applies to the next main conversation request that uses a Codex subscription model.
 
@@ -29,7 +29,7 @@ Open **Settings → Codex Subscription → Network**. **OpenAI proxy** defaults 
 - **Codex CLI** runs the turn through `codex exec`.
 - **Codex App Server** streams the turn through a local App Server using standard input and output.
 
-Both Codex modes use the ChatGPT account selected in the plugin. Prepare the Codex runtime under **Web & tools → Subtasks**. DSH keeps conversation history and supplies the text and images for each turn. Codex uses its own tools within the current workspace sandbox and declines escalation requests. The subtask backend has its own setting.
+Switching to a Codex mode checks the local runtime without prompting for sign-in and shows its version and any models it reports. Prepare the runtime under **Web & tools → Subtasks** if it is unavailable. When you send a message, both modes still use the ChatGPT account selected in the plugin. DSH keeps conversation history and supplies the text and images for each turn. Codex uses its own tools within the current workspace sandbox and declines escalation requests. The subtask backend has its own setting.
 
 ### Add instructions while a task is running
 
@@ -49,7 +49,7 @@ Choosing a voice or changing the answer language plays a sample in that language
 
 ### GPT-Reserve (Experimental)
 
-When the account’s official catalog advertises `gpt-reserve`, it appears at the end of the model picker as an experimental option. Availability and billing are determined by the service; a successful response does not confirm use of a separate reserve allowance. Even when ordinary Codex usage reaches 100%, the service may list `gpt-reserve` in the model catalog without returning a separate Reserve quota bucket. In that case, the composer treats Reserve quota as unknown and does not substitute ordinary Codex quota. An “allowed” response does not prove that a request was charged to Reserve.
+When the account’s official catalog advertises `gpt-reserve`, it appears at the end of the model picker as an experimental option. Availability and billing are determined by the service; a successful response does not confirm use of a separate reserve allowance. Even when ordinary Codex usage reaches 100%, the service may list `gpt-reserve` in the model catalog without returning a separate Reserve quota bucket. In that case, Reserve quota is unknown; ordinary Codex quota is not a substitute. An “allowed” response does not prove that a request was charged to Reserve.
 
 ### GPT-6 Sol / Luna
 
@@ -90,16 +90,15 @@ Automatic account switching is **off by default**. With multiple ChatGPT account
 
 <a id="composer-quota"></a>
 
-### Composer quota
+### Conversation footer quota
 
-Quota groups follow backend-provided data; missing limits are not invented.
+On DSH versions with a conversation statistics footer, the selected account’s remaining Codex quota appears to the left of the statistics as `5H 80% · W 62%`. If only weekly data is available, the readout shows just `W 62%`; if only five-hour data is available, it shows just `5H 80%`. Missing windows have no placeholder. If neither window has data, the readout is hidden.
 
-Live example: GPT-6-Astra with Max (the highest reasoning level) and Fast mode (lightning icon), with remaining quota visible on the left.
+Under **Settings → Codex Subscription → Start → Quota display and alerts**, you can hide the footer readout or choose the current account, a specific account, or the first in the queue. If the selected account signs out, the display falls back to the first available account without changing which account is used for requests. When the readout is on, enabled quota alerts appear in the footer and use fresh data only.
 
-Choose Off, Percent, Progress bar, or Beta Runway under Account. When a five-hour window exists, the composer shows that window only; the popover retains all windows. A weekly-only display omits the week label and uses compact durations such as `36% · ≈10h–12h`.
+The model picker no longer shows a separate model-specific quota. Spark keeps its independent quota; account usage details show only the quota groups and limits the service reports.
 
-Runway uses official observations from the recent two hours, including unchanged readings. Repeated boundary crossings can refine the rate interval when the assumptions hold; insufficient evidence or changing intensity falls back to a conservative estimate. It remains Beta and is not a guarantee of working time. History is bounded and stored locally; resets, long gaps or disabling the feature restart calibration.
-Spark keeps its independent quota. The plugin does not invent five-hour limits, Credits, or spending caps that the service did not return.
+Turn on **Quota runway forecast (Beta)** in the same settings card to see an estimate in the account usage details. It uses locally stored quota readings from the past two hours, including unchanged readings. The estimate is not a guarantee of how long your quota will last.
 
 <a id="web-search"></a>
 
@@ -194,6 +193,8 @@ After a completed reply, an empty draft can receive a suggested next message bas
 
 If you undo or clear an accepted draft without sending, the empty composer shows the same cached suggestion without another model request. Only one suggestion for the current context is retained, for up to five minutes; changing models, conversations, accounts or turns invalidates it.
 
+**Suggest next step** is a separate switch on the same page and is off by default. When a supported model returns a suggestion, the composer shows **Send with Tab**. Press Tab to send the displayed message. If both switches are on, Tab sends the suggestion directly.
+
 [OpenAI states](https://learn.chatgpt.com/docs/features/composer-predictions) that generating predictions in official Codex does not count toward usage limits or consume credits; sending an accepted prediction is metered normally. DSH makes additional prediction requests, and the same exemption for this third-party integration is unconfirmed, so the plugin does not promise free predictions. Predictions neither retrieve other conversations nor run tools.
 
 <a id="codex-speed"></a>
@@ -210,13 +211,13 @@ Under **Settings → Codex subscription → Models → Composer speed shortcut**
 
 ### Ultra proactive delegation
 
-Supported models offer **Ultra** in the composer's reasoning-effort menu. You can also choose it under **Settings → Codex subscription → Models → Default reasoning effort**. Availability depends on the current account's model catalog, the host's runtime-context and tool-policy services, and a usable native subagent tool in the selected Agent preset. The option is hidden when these requirements are not met. With Ultra selected as the default, unsupported models still use their own default reasoning effort.
+Supported models offer **Ultra** in the composer's reasoning-effort menu. You can also choose it under **Settings → Codex subscription → Models → Default reasoning effort**. In DSH mode, Ultra requires the host's runtime-context and tool-policy services and a subagent tool in the selected Agent preset. Codex CLI and Codex App Server use the subagents built into the installed Codex runtime. With Ultra as the default, models without Ultra in the account catalog use their own default reasoning effort.
 
-Ultra is a **DSH proactive delegation preset**: it uses the native reasoning effort resolved from the account's model catalog and guides the model to delegate suitable independent work to native subagents. Real-account acceptance for GPT-6.1-Sol used `xhigh`; the effective effort depends on the catalog, and the literal value `ultra` is never sent as `reasoning.effort`. Simple tasks can still run directly, so selecting Ultra does not guarantee a subagent on every request. Additional subtasks can increase usage and completion time.
+Ultra uses the reasoning effort from the account's model catalog and encourages the model to delegate suitable independent work to subagents. The model can handle simple tasks directly. Additional subtasks can increase usage and completion time.
 
-Subagents retain DSH's existing approvals, sandbox, concurrency and depth limits, and cancellation controls. Ultra grants no additional permissions and does not install components or change Agent presets automatically. Switching to an ordinary effort removes the Ultra delegation policy from subsequent requests; restoring a session rechecks capabilities and the current request's permissions.
+DSH mode uses the host's approval, sandbox, concurrency and depth limits. Both Codex modes inherit the parent turn's sandbox and approval restrictions and allow up to two concurrent subagents at one level of depth. Cancelling the turn stops its runtime. Switching to an ordinary effort disables Ultra delegation on subsequent requests.
 
-**Acceptance coverage:** real-account tests on the full DSH **0.2.1-rc.3** host verified GPT-6.1-Sol completing a native subtask, cancellation, restoring Ultra and switching back to High. Selecting Ultra in the iPhone menu has not yet been confirmed on the device. This is a DSH execution preset, not a claim to reproduce the official client's entire orchestration.
+Real-account tests on the DSH **0.2.1-rc.3** host verified GPT-6.1-Sol completing a subtask, cancellation, restoring Ultra and switching back to High in DSH mode.
 
 <a id="phone"></a>
 

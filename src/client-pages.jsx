@@ -1,12 +1,14 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Hint, SettingsLabel } from './client-hint.jsx'
+import { FooterQuotaPreference } from './client-footer-quota.jsx'
 import { Button, Input, Switch, IconChevronRightOutline14 } from './client-primitives.jsx'
 import { DEFAULT_OPENAI_PROXY, EXECUTION_MODE_FIELD, EXECUTION_MODES, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
 import { usePreferenceSnapshot } from './client-shared.js'
+import { CHANNEL, unwrap } from './rpc-contract.js'
 import { CapabilityPreferences } from './capability-preferences.jsx'
 import { DefaultModelPreference } from './default-model-preferences.jsx'
 import { DefaultReasoningEffortPreference } from './default-reasoning-preferences.jsx'
-import { ComposerPredictionPreference } from './composer-prediction-preferences.jsx'
+import { ComposerNextStepPreference, ComposerPredictionPreference } from './composer-prediction-preferences.jsx'
 import { RuntimeManagement } from './client-runtime-management.jsx'
 import { RemoteControlCard } from './client-remote-control.jsx'
 import { VoiceCallCard } from './client-voice-call.jsx'
@@ -14,10 +16,10 @@ import { DiagnosticsCard } from './client-diagnostics.jsx'
 import { StorageCard } from './client-storage.jsx'
 import {
   AccountFailoverPreference, AutoQuotaRetryPreference, CompactionPreference, ConnectorsPreference, ContextWindowPreference, InputImageDetailPreference, ModelCatalogStatus,
-  PickerModelsPreference, QuickQuotaPreference, ReasoningCachePreference, ReasoningSummaryPreference, RetryPolicyPreference, SearchProviderPreference,
+  PickerModelsPreference, QuotaForecastPreference, ReasoningCachePreference, ReasoningSummaryPreference, RetryPolicyPreference, SearchProviderPreference,
   StreamIdleTimeoutPreference, FetchOrderPreference,
 } from './client-preferences.jsx'
-import { COMPOSER_MODEL_PICKER_MODES, CUSTOM_INSTRUCTIONS_FIELD, CUSTOM_INSTRUCTIONS_LIMIT, OUTPUT_VERBOSITY_DEFAULT, OUTPUT_VERBOSITY_FIELD, OUTPUT_VERBOSITY_HIGH, OUTPUT_VERBOSITY_LOW, OUTPUT_VERBOSITY_MEDIUM, QUICK_QUOTA_MODE_OFF, SPEED_SHORTCUT_FIELD, SPEED_SHORTCUT_STYLES, SPEED_MODE_FIELD, SPEED_MODE_FAST, SPEED_MODE_STANDARD, SPEED_MODE_ULTRAFAST } from './settings-contract.js'
+import { COMPOSER_MODEL_PICKER_MODES, CUSTOM_INSTRUCTIONS_FIELD, CUSTOM_INSTRUCTIONS_LIMIT, OUTPUT_VERBOSITY_DEFAULT, OUTPUT_VERBOSITY_FIELD, OUTPUT_VERBOSITY_HIGH, OUTPUT_VERBOSITY_LOW, OUTPUT_VERBOSITY_MEDIUM, SPEED_SHORTCUT_FIELD, SPEED_SHORTCUT_STYLES, SPEED_MODE_FIELD, SPEED_MODE_FAST, SPEED_MODE_STANDARD, SPEED_MODE_ULTRAFAST } from './settings-contract.js'
 import { IMAGE_MODELS, imageModelLabel as modelLabel, isExperimentalImageModel } from './image-models.js'
 import { ImageChoice } from './image-preferences.jsx'
 import { useWebProviderForm, webProviderTitle } from './client-web-provider-settings.jsx'
@@ -74,13 +76,14 @@ export function FeatureOverview({ preference, t, go, webSettingsContext }) {
   </section>
 }
 
-/** Showing quota in the composer comes first; the alert only does something once there is something to look at. */
-export function QuotaSettingsCard({ preference, t }) {
+export function QuotaSettingsCard({ preference, accountSnapshot, t }) {
   const snapshot = usePreferenceSnapshot(preference)
-  const hidden = snapshot.quickQuotaMode === QUICK_QUOTA_MODE_OFF
+  const hidden = !snapshot.footerQuotaVisible
   return <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-label={t('quotaSettingsTitle')}>
     <h3>{t('quotaSettingsTitle')}</h3>
-    <QuickQuotaPreference preference={preference} t={t} />
+    <FooterQuotaPreference preference={preference} snapshot={snapshot} accountSnapshot={accountSnapshot} t={t} />
+    <div className="codexSubscriptionDivider" />
+    <QuotaForecastPreference preference={preference} t={t} />
     <div className="codexSubscriptionDivider" />
     <div className="codexQuotaAlerts" data-disabled={hidden || undefined}>
       <CapabilityPreferences preference={preference} t={t} section="quota" disabled={hidden} />
@@ -176,6 +179,7 @@ export function ModelsPage({ preference, t, defaultModel, rpc, active, accountKe
       </div>
       <PickerModelsPreference preference={preference} t={t} />
       <ComposerPredictionPreference preference={preference} t={t} rpc={rpc} active={active} accountKey={accountKey} />
+      <ComposerNextStepPreference preference={preference} t={t} />
     </section>
     <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-label={t('answerStyleTitle')}>
       <h3>{t('answerStyleTitle')}</h3>
@@ -312,7 +316,7 @@ export function MorePage({ preference, rpc, t, diagnostics, active = true }) {
   </div>
 }
 
-export function NetworkPage({ preference, t, openRuntime }) {
+export function NetworkPage({ preference, rpc, t, openRuntime, active = true }) {
   const snapshot = usePreferenceSnapshot(preference)
   const saved = snapshot[OPENAI_PROXY_FIELD] ?? DEFAULT_OPENAI_PROXY
   const enabled = snapshot[OPENAI_PROXY_ENABLED_FIELD] === true
@@ -322,13 +326,30 @@ export function NetworkPage({ preference, t, openRuntime }) {
   const disabled = !ready(snapshot) || snapshot.saving
   const proxy = draft ?? saved
   const nativeAvailable = snapshot.subagentRuntimeInstalled && snapshot.subagentBackendAvailable
-  async function setProxyEnabled(next) {
-    const patch = { [OPENAI_PROXY_ENABLED_FIELD]: next }
-    if (next) {
-      try { patch[OPENAI_PROXY_FIELD] = parseOpenAIProxy(proxy) || DEFAULT_OPENAI_PROXY }
-      catch { setInvalid(true); return }
-    }
-    if (await preference.set(patch)) {
+  const mode = snapshot[EXECUTION_MODE_FIELD]
+  const shouldProbe = active && snapshot.status === 'ready' && nativeAvailable && EXECUTION_MODES.slice(1).includes(mode)
+  const [probe, setProbe] = useState()
+  const result = shouldProbe && probe?.mode === mode ? probe.result : undefined
+  useEffect(() => {
+    if (!shouldProbe) { setProbe(undefined); return }
+    const controller = new AbortController()
+    setProbe({ mode })
+    void (async () => {
+      try {
+        const result = unwrap(await rpc.call(CHANNEL, 'runtime/probe', { mode }, controller.signal))
+        if (!controller.signal.aborted) setProbe({ mode, result })
+      } catch (error) {
+        if (!controller.signal.aborted) setProbe({ mode, result: error?.code === 'unavailable' ? null : false })
+      }
+    })()
+    return () => controller.abort()
+  }, [mode, rpc, shouldProbe])
+  async function saveProxy(next) {
+    let address
+    try { address = parseOpenAIProxy(proxy) || DEFAULT_OPENAI_PROXY }
+    catch { setInvalid(true); return }
+    // A legacy address-only RPC update also enables the proxy. Preserve the switch explicitly.
+    if (await preference.set({ [OPENAI_PROXY_FIELD]: address, [OPENAI_PROXY_ENABLED_FIELD]: next })) {
       setDraft(null)
       setInvalid(false)
     }
@@ -337,17 +358,20 @@ export function NetworkPage({ preference, t, openRuntime }) {
     <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-labelledby={`${id}-proxy`}>
       <div className="codexSubscriptionPreference">
         <h3 id={`${id}-proxy`}>{t('networkProxyTitle')}</h3>
-        <Switch checked={enabled} onChange={setProxyEnabled} disabled={disabled} label={t('networkProxyTitle')} />
+        <Switch checked={enabled} onChange={next => next ? saveProxy(true) : preference.set({ [OPENAI_PROXY_ENABLED_FIELD]: false })} disabled={disabled} label={t('networkProxyTitle')} />
       </div>
       <div>
         <label htmlFor={`${id}-address`}>{t('networkProxyAddress')}</label>
-        <div className="codexSubscriptionProxyControls">
+        <form className="codexSubscriptionProxyControls" onSubmit={event => {
+          event.preventDefault()
+          if (!disabled && proxy !== saved) return saveProxy(enabled)
+        }}>
           <Input className="codexSubscriptionInput" type="text" id={`${id}-address`} value={proxy} placeholder={DEFAULT_OPENAI_PROXY}
-            autoComplete="off" spellCheck={false} maxLength={OPENAI_PROXY_LIMIT} disabled={disabled || enabled} aria-invalid={invalid || undefined}
-            aria-describedby={`${id}-proxy-description`} onChange={event => { setDraft(event.currentTarget.value); setInvalid(false) }} />
-        </div>
-        <p id={`${id}-proxy-description`}>{t('networkProxyHint')}</p>
-        {invalid ? <p className="codexSubscriptionError" role="alert">{t('networkProxyInvalid')}</p> : null}
+            autoComplete="off" spellCheck={false} maxLength={OPENAI_PROXY_LIMIT} disabled={disabled} aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `${id}-proxy-error` : undefined} onChange={event => { setDraft(event.currentTarget.value); setInvalid(false) }} />
+          {proxy !== saved ? <Button type="submit" variant="outline" size="sm" disabled={disabled}>{t('customInstructionsSave')}</Button> : null}
+        </form>
+        {invalid ? <p id={`${id}-proxy-error`} className="codexSubscriptionError" role="alert">{t('networkProxyInvalid')}</p> : null}
       </div>
     </section>
     <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-label={t('networkModeTitle')}>
@@ -355,8 +379,15 @@ export function NetworkPage({ preference, t, openRuntime }) {
       <Radios snapshot={snapshot} preference={preference} field={EXECUTION_MODE_FIELD} values={EXECUTION_MODES} name="codex-execution-mode"
         label={t('networkModeTitle')} text={value => t(`networkMode_${value}`)} disabled={disabled}
         disabledValues={nativeAvailable ? [] : EXECUTION_MODES.slice(1)} />
-      <Hint>{t('networkModeHint')}</Hint>
-      {!nativeAvailable && snapshot.status === 'ready' ? <p>{t('networkRuntimeHint')} <Button variant="outline" size="sm" onClick={openRuntime}>{t('networkRuntimeOpen')}</Button></p> : null}
+      {shouldProbe && result === undefined ? <p role="status">{t('runtimeLoading')}</p> : null}
+      {result === false ? <p className="codexSubscriptionError" role="alert">{t('runtimeFailed')}</p> : null}
+      {result ? <>
+        <p role="status">{t(`networkMode_${mode}`)} · {result.version}</p>
+        {result.models.length > 0 ? <ul aria-label={t('modelsSectionTitle')}>
+          {result.models.map(({ id, name }) => <li key={id}>{name}{name !== id ? <> · <code>{id}</code></> : null}</li>)}
+        </ul> : null}
+      </> : null}
+      {snapshot.status === 'ready' && (!nativeAvailable || result === null) ? <p>{t('networkRuntimeHint')} <Button variant="outline" size="sm" onClick={openRuntime}>{t('networkRuntimeOpen')}</Button></p> : null}
     </section>
   </div>
 }

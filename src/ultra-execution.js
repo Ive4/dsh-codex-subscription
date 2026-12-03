@@ -24,16 +24,17 @@ function nativeDelegations(ctx, agent) {
 
 /**
  * Ultra keeps its user-visible selection in Harness headers. Only the inner
- * adapter receives the model's native effort. DSH owns child scheduling,
- * sandbox/approval decisions, concurrency/depth budgets and cancellation.
+ * execution backend receives the model's native effort. DSH-mode requests
+ * bind the policy to the active Agent and its tools.
  */
 export function createUltraExecutionPreset({ catalog, resolveAgent = () => undefined,
-  defaultEffort = () => undefined, delegations = nativeDelegations } = {}) {
+  defaultEffort = () => undefined, nativeMode = () => 'dsh', delegations = nativeDelegations } = {}) {
   const scope = new AsyncLocalStorage(), bindings = new Map()
   let context, installed = false
   const metadata = id => catalog?.metadata?.(id)?.ultra
-  const available = () => installed && typeof context?.get?.('tools')?.guard === 'function'
+  const dshAvailable = () => installed && typeof context?.get?.('tools')?.guard === 'function'
     && delegations(context).length > 0
+  const available = () => nativeMode(resolveAgent()) !== 'dsh' || dshAvailable()
   const supported = id => available() && metadata(id) !== undefined
   const deactivate = binding => {
     binding.removeAbort?.(); binding.removeAbort = undefined
@@ -64,8 +65,9 @@ export function createUltraExecutionPreset({ catalog, resolveAgent = () => undef
   const request = (agent, config, signal, turn) => {
     const existing = bindings.get(agent)
     if (existing) deactivate(existing)
+    if (nativeMode(agent) !== 'dsh') return
     const implicitUltra = config.reasoningEffort === undefined && defaultEffort(config.model) === 'ultra'
-      && supported(config.model) && delegations(context, agent).length > 0 && typeof scopedTools(agent)?.guard === 'function'
+      && dshAvailable() && metadata(config.model) !== undefined && delegations(context, agent).length > 0 && typeof scopedTools(agent)?.guard === 'function'
     const selected = config.reasoningEffort ?? (implicitUltra ? 'ultra' : undefined)
     if (config.provider !== providerId || selected !== 'ultra') {
       const binding = bindings.get(agent)
@@ -74,7 +76,7 @@ export function createUltraExecutionPreset({ catalog, resolveAgent = () => undef
     }
     signal.throwIfAborted()
     const preset = metadata(config.model)
-    if (!supported(config.model) || !preset) throw unavailable('This account/model does not advertise an available DSH Ultra execution preset')
+    if (!dshAvailable() || !preset) throw unavailable('This account/model does not advertise an available DSH Ultra execution preset')
     const tools = [...new Map(delegations(context, agent).map(tool => [tool.name, tool])).values()]
     if (!tools.length) throw unavailable('Ultra requires an independent subagent tool in the selected Agent preset')
     const binding = bind(agent)
@@ -94,11 +96,16 @@ export function createUltraExecutionPreset({ catalog, resolveAgent = () => undef
     const { effectiveEffort, tools } = state.policy
     return `DSH Ultra execution preset: the selected model uses ${effectiveEffort} reasoning. Proactively delegate useful, bounded independent work with ${tools.join(' or ')} and continue useful work while it runs. Use the native subagent controls to receive results. Do simple work directly. Respect explicit user limits, the existing depth/concurrency limits, sandbox and approvals; this preset grants no additional permissions. Apply this guidance only while it is in the latest runtime context.`
   }
-  const describe = info => !info?.reasoning || !supported(info.id) || resolveAgent() &&
-    (!delegations(context, resolveAgent()).length || typeof scopedTools(resolveAgent())?.guard !== 'function') ? info : {
-    ...info, reasoning: { ...info.reasoning, efforts: [...info.reasoning.efforts.filter(effort => effort.id !== 'ultra'), {
-      id: 'ultra', name: `Ultra (DSH parallel · ${metadata(info.id).effectiveEffort})`,
-    }] },
+  const describe = info => {
+    const preset = info?.reasoning && metadata(info.id)
+    if (!preset) return info
+    const agent = resolveAgent()
+    const mode = nativeMode(agent)
+    if (mode === 'dsh' && (!dshAvailable() || agent &&
+      (!delegations(context, agent).length || typeof scopedTools(agent)?.guard !== 'function'))) return info
+    return { ...info, reasoning: { ...info.reasoning, efforts: [...info.reasoning.efforts.filter(effort => effort.id !== 'ultra'), {
+      id: 'ultra', name: `Ultra (${mode === 'dsh' ? 'DSH' : 'Codex'} parallel · ${preset.effectiveEffort})`,
+    }] } }
   }
   const stream = (factory, options, captured) => (async function* () {
     const auxiliary = ['session-title', 'compaction'].includes(options.purpose) || isDshAutoReview(options)

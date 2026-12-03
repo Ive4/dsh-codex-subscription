@@ -40,6 +40,18 @@ export function selectModelQuotaWindows(usage, model) {
   })).sort((a, b) => a.windowSeconds - b.windowSeconds)
 }
 
+/** Keep these two windows tied to the account's ordinary Codex bucket, not a model. */
+export function selectFooterQuotaWindows(usage) {
+  const windows = selectModelQuotaWindows(usage)
+  return [
+    { seconds: 18_000, shortLabel: '5H', labelKey: 'windowFiveHours' },
+    { seconds: 604_800, shortLabel: 'W', labelKey: 'windowWeekly' },
+  ].flatMap(({ seconds, shortLabel, labelKey }) => {
+    const window = windows.find(window => Math.abs(window.windowSeconds - seconds) <= seconds * 0.05)
+    return window ? [{ ...window, shortLabel, labelKey }] : []
+  })
+}
+
 export function selectModelQuota(usage, model) {
   const windows = selectModelQuotaWindows(usage, model)
   if (windows.length === 0) return undefined

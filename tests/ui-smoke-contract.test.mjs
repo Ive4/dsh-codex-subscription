@@ -11,14 +11,14 @@ const snapshots = readdirSync(fixtures).filter(file => versionOf(file) !== undef
 const newest = snapshots.at(-1)
 const snapshot = JSON.parse(readFileSync(new URL(newest, fixtures), 'utf8'))
 const declared = new Map(snapshot.slots.map(slot => [slot.name, slot]))
-// Added by SettingsRoot in @deepseek-ai/dsh-client-ui-settings-general 0.2.2-rc.1.
-// The client uses slots.inject so the icon is optional on older hosts.
-const newerNativeSlots = new Set(['settings.section.icon', 'conversation.input.model.options'])
+// These host additions are optional via slots.inject on older hosts. The conversation
+// composer dock is declared by @deepseek-ai/dsh-client-ui-conversation in 0.2.2-rc.5.
+const newerNativeSlots = new Set(['settings.section.icon', 'conversation.input.model.options', 'conversation.composer.dock'])
 
 test('every slot name this plugin registers is declared by the host catalog', () => {
   const ours = registeredSlotNames(root)
   // The extractor must really see the registrations, or this test would pass on nothing.
-  for (const expected of ['settings.section', 'conversation.input.right', 'conversation.input.model', 'conversation.chat.message.images', 'shell.overlay']) {
+  for (const expected of ['settings.section', 'conversation.input.right', 'conversation.input.model', 'conversation.chat.message.images', 'conversation.composer.dock', 'shell.overlay']) {
     assert.ok(ours.includes(expected), `extractor missed ${expected}`)
   }
   const undeclared = ours.filter(name => !declared.has(name) && !newerNativeSlots.has(name))

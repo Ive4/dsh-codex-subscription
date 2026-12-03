@@ -9,23 +9,18 @@ import { FetchOrderPreference } from './client-fetch-order.jsx'
 export { FetchOrderPreference } from './client-fetch-order.jsx'
 import { useId, useEffect, useRef, useState } from 'react'
 import { Button, IconChevronDownOutline14, Input, Menu, Switch } from './client-primitives.jsx'
-import { ACCOUNT_FAILOVER_FIELD, AUTO_QUOTA_RETRY_FIELD, CONNECTORS_FIELD, CONNECTOR_ACCOUNT_FIELD, CONNECTOR_MODES, REASONING_SUMMARY_FIELD, REASONING_SUMMARIES, RETRY_POLICY_FIELD, RETRY_POLICIES, CONTEXT_MODE_CUSTOM, CONTEXT_MODE_EXTENDED, CONTEXT_MODE_FIELD, CONTEXT_MODE_STANDARD, DISABLED_MODELS_FIELD, clampModelContext, INPUT_IMAGE_DETAIL_FIELD, INPUT_IMAGE_DETAILS, STREAM_IDLE_TIMEOUT_MINUTES_FIELD, STREAM_IDLE_TIMEOUT_MINUTES, MIN_CUSTOM_CONTEXT_WINDOW, formatContextWindow, parseContextWindow, QUICK_QUOTA_MODE_BAR, QUICK_QUOTA_MODE_FORECAST, QUICK_QUOTA_MODE_FIELD, QUICK_QUOTA_MODE_OFF, QUICK_QUOTA_MODE_PERCENT, SEARCH_PROVIDER_AUTO, SEARCH_PROVIDER_CODEX, SEARCH_PROVIDER_DSH, SEARCH_PROVIDER_FIELD } from './settings-contract.js'
+import { ACCOUNT_FAILOVER_FIELD, AUTO_QUOTA_RETRY_FIELD, CONNECTORS_FIELD, CONNECTOR_ACCOUNT_FIELD, CONNECTOR_MODES, REASONING_SUMMARY_FIELD, REASONING_SUMMARIES, RETRY_POLICY_FIELD, RETRY_POLICIES, CONTEXT_MODE_CUSTOM, CONTEXT_MODE_EXTENDED, CONTEXT_MODE_FIELD, CONTEXT_MODE_STANDARD, DISABLED_MODELS_FIELD, clampModelContext, INPUT_IMAGE_DETAIL_FIELD, INPUT_IMAGE_DETAILS, STREAM_IDLE_TIMEOUT_MINUTES_FIELD, STREAM_IDLE_TIMEOUT_MINUTES, MIN_CUSTOM_CONTEXT_WINDOW, formatContextWindow, parseContextWindow, QUICK_QUOTA_MODE_FORECAST, QUICK_QUOTA_MODE_FIELD, QUICK_QUOTA_MODE_OFF, SEARCH_PROVIDER_AUTO, SEARCH_PROVIDER_CODEX, SEARCH_PROVIDER_DSH, SEARCH_PROVIDER_FIELD } from './settings-contract.js'
 import { reconcileContextDrafts } from './context-draft-state.js'
 import { draftStep, toggleModelId } from './picker-draft.js'
 import { accountStatusErrorText, fill, maskEmail, usePreferenceSnapshot } from './client-shared.js'
-export function QuickQuotaPreference({ preference, t }) {
-  const radioId = useId()
+export function QuotaForecastPreference({ preference, t }) {
   const snapshot = usePreferenceSnapshot(preference)
-  const writable = snapshot.status === 'ready' && snapshot.writable === true
-  const choice = (value, label) => <label className="codexSubscriptionQuotaMode"><input type="radio" name={`${radioId}-codex-subscription-quota-mode`} checked={snapshot.quickQuotaMode === value} disabled={!writable} onChange={() => { void preference.set({ [QUICK_QUOTA_MODE_FIELD]: value }) }} /><span>{label}</span></label>
+  const writable = snapshot.status === 'ready' && snapshot.writable === true && !snapshot.saving
+  const title = t('accountQuotaForecastToggle')
   return <div className="codexSubscriptionPreference">
-    <div className="codexSubscriptionPreferenceCopy"><SettingsLabel description={snapshot.quickQuotaMode === QUICK_QUOTA_MODE_FORECAST ? t('quickQuotaForecastHint') : undefined}>{t('quickQuotaSetting')}</SettingsLabel></div>
-    <div className="codexSubscriptionQuotaModes" data-saving={snapshot.saving || undefined} aria-busy={snapshot.saving || undefined} role="radiogroup" aria-label={t('quickQuotaSetting')}>
-      {choice(QUICK_QUOTA_MODE_OFF, t('quickQuotaOff'))}
-      {choice(QUICK_QUOTA_MODE_PERCENT, t('quickQuotaPercent'))}
-      {choice(QUICK_QUOTA_MODE_BAR, t('quickQuotaBar'))}
-      {choice(QUICK_QUOTA_MODE_FORECAST, <>{t('quickQuotaForecast')} <small>{t('quickQuotaBeta')}</small></>)}
-    </div>
+    <div className="codexSubscriptionPreferenceCopy"><SettingsLabel description={t('accountQuotaForecastToggleHint')}>{title}</SettingsLabel></div>
+    <Switch checked={snapshot.quickQuotaMode === QUICK_QUOTA_MODE_FORECAST} label={title} disabled={!writable}
+      onChange={next => { void preference.set({ [QUICK_QUOTA_MODE_FIELD]: next ? QUICK_QUOTA_MODE_FORECAST : QUICK_QUOTA_MODE_OFF }) }} />
   </div>
 }
 
@@ -412,7 +407,7 @@ export function PreferencesCard({ preference, rpc, t, defaultModel, accountSnaps
       <VoiceCallCard rpc={rpc} preference={preference} snapshot={snapshot} t={t} />
       <RemoteControlCard rpc={rpc} preference={preference} snapshot={snapshot} t={t} />
     </> : <>
-      <QuickQuotaPreference preference={preference} t={t} />
+      <QuotaForecastPreference preference={preference} t={t} />
       <CapabilityPreferences preference={preference} t={t} section="quota" />
       <div className="codexSubscriptionDivider" />
       <AutoQuotaRetryPreference preference={preference} t={t} />

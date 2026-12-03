@@ -16,7 +16,7 @@ const store = initial => {
 }
 let turn = 1
 let predictionText = '请继续说明这个方案，并给出可以复现的验证步骤。'
-const records = { rpc: [], insertions: [], persists: 0, submissions: 0, assertions: [], errors: [] }
+const records = { rpc: [], insertions: [], persists: 0, submissions: 0, sentDrafts: [], assertions: [], errors: [] }
 const conversationFor = id => ({ views: new Map([['chat', {
   order: ['user', 'assistant'],
   nodes: new Map([
@@ -77,7 +77,10 @@ const inputActions = {
     return true
   },
   persistDraft() { records.persists += 1 },
-  submit() { records.submissions += 1 },
+  submit() {
+    records.submissions += 1
+    records.sentDrafts.push(input.getSnapshot().draft)
+  },
 }
 const rpc = {
   async call(channel, method, payload, signal) {
@@ -86,7 +89,7 @@ const rpc = {
     return { ok: true, value: { prediction: predictionText } }
   },
 }
-const props = { sessionId: 'prediction-browser-fixture', rpc, t: () => 'Accept prediction', preference, directory, accountStatus, useInput, useConversation, inputActions }
+const props = { sessionId: 'prediction-browser-fixture', rpc, t: key => key === 'composerNextStepTab' ? 'Send with Tab' : 'Accept prediction', preference, directory, accountStatus, useInput, useConversation, inputActions }
 const predictionStyle = document.createElement('style')
 predictionStyle.dataset.fixturePrediction = ''
 predictionStyle.textContent = PREDICTION_CSS + '\n.fixture-editor-contents{display:contents!important}'
@@ -133,6 +136,10 @@ const api = {
   clearDraft() { flushSync(() => updateDraft('')); scheduleFocus() },
   setDraft(text) { flushSync(() => updateDraft(String(text))); scheduleFocus() },
   setEnabled(enabled) { flushSync(() => preference.set({ composerPredictions: enabled ? 'on' : 'off' })); if (enabled) scheduleFocus() },
+  setNextStep(enabled) {
+    flushSync(() => preference.set({ ...preference.getSnapshot(), composerNextStep: enabled ? 'on' : 'off' }))
+    scheduleFocus()
+  },
   replaceEditor() { flushSync(() => ui.set({ ...ui.getSnapshot(), editorKey: ui.getSnapshot().editorKey + 1 })); scheduleFocus() },
   setWrapperDisplayContents(enabled) {
     document.querySelector('[data-dsh-claude-part="input-grow"]')?.classList.toggle('fixture-editor-contents', enabled)
@@ -196,6 +203,8 @@ function Fixture() {
         <button onClick={api.clearDraft}>Clear draft</button>
         <button onClick={() => api.setEnabled(true)}>Enable prediction</button>
         <button onClick={() => api.setEnabled(false)}>Disable prediction</button>
+        <button onClick={() => api.setNextStep(true)}>Enable next step</button>
+        <button onClick={() => api.setNextStep(false)}>Disable next step</button>
         <button onClick={api.replaceEditor}>Replace editor</button>
         <button onClick={() => api.setTheme(true)}>Theme on</button>
         <button onClick={() => api.setTheme(false)}>Theme off</button>

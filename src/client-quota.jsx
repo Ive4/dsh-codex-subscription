@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { selectModelQuotaWindows } from './sidebar-quota.js'
 import { recoveryCall } from './client-recovery.js'
 import { QUICK_QUOTA_REFRESH_EVENT } from './client-shared.js'
 import { createUsageController } from './usage-controller.js'
@@ -30,9 +29,4 @@ export function useQuotaUsage(rpc, enabled) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   useEffect(() => enabled ? controller.retain() : undefined, [controller, enabled])
   return { ...snapshot, refresh: controller.refresh }
-}
-
-export function useQuickQuota(rpc, enabled, model) {
-  const snapshot = useQuotaUsage(rpc, enabled)
-  return enabled ? selectModelQuotaWindows(snapshot.usage, model).map(window => ({ ...window, fetchedAt: snapshot.usage.fetchedAt, now: snapshot.now, refreshError: snapshot.error !== undefined })) : undefined
 }

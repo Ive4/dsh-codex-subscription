@@ -7,6 +7,7 @@ import test from 'node:test'
 import { PREFERENCE_FIELDS } from '../src/preference-fields.js'
 import { zh, en } from '../src/client-locales.js'
 import { createSubscriptionRpcHandler } from '../src/subscription-rpc.js'
+import { composerPredictionsEnabled } from '../src/composer-predictions.js'
 
 test('input predictions default off and the existing settings RPC persists only explicit on/off choices', async () => {
   const rule = PREFERENCE_FIELDS.composerPredictions
@@ -25,6 +26,27 @@ test('input predictions default off and the existing settings RPC persists only 
   for (const invalid of [true, false, 'auto', null]) assert.equal((await handler('preferences/update', { composerPredictions: invalid }, signal)).ok, false)
   assert.equal(writes, 2)
   assert.equal(value, 'off')
+})
+
+test('next-step suggestions are independently opt-in through the existing settings RPC', async () => {
+  const settings = { composerPredictions: 'off', composerNextStep: PREFERENCE_FIELDS.composerNextStep.default }
+  const handler = createSubscriptionRpcHandler({ preferences: {
+    status: () => ({ ...settings, writable: true }),
+    async update(patch) { Object.assign(settings, patch) },
+  } })
+  const signal = new AbortController().signal
+  assert.equal(settings.composerNextStep, 'off')
+  assert.equal(composerPredictionsEnabled(settings), false)
+  assert.equal((await handler('preferences/update', { composerNextStep: true }, signal)).ok, false)
+  const enabled = await handler('preferences/update', { composerNextStep: 'on' }, signal)
+  assert.equal(enabled.ok, true)
+  assert.equal(enabled.value.composerNextStep, 'on')
+  assert.equal(enabled.value.composerPredictions, 'off')
+  assert.equal(composerPredictionsEnabled(enabled.value), true)
+  const disabled = await handler('preferences/update', { composerNextStep: 'off', composerPredictions: 'on' }, signal)
+  assert.equal(disabled.ok, true)
+  assert.equal(disabled.value.composerNextStep, 'off')
+  assert.equal(composerPredictionsEnabled(disabled.value), true)
 })
 
 async function renderPreference({ locale = en, componentFile = 'composer-prediction-preferences.jsx', componentName = 'ComposerPredictionPreference' } = {}) {
@@ -125,6 +147,22 @@ const inlineText = (node, tooltip) => {
   const children = node.props?.children
   return (Array.isArray(children) ? children.flat(Infinity) : [children]).map(child => inlineText(child, tooltip)).join(' ')
 }
+
+test('the next-step switch explicitly labels the direct Tab action', async () => {
+  const fixture = await renderPreference({ locale: zh, componentName: 'ComposerNextStepPreference' })
+  let tree = fixture.renderTree({})
+  let control = descendants(tree).find(node => node.type === fixture.Switch)
+  assert.equal(control.props.label, '推荐下一步')
+  assert.equal(control.props.checked, false)
+  control.props.onChange(true)
+  assert.deepEqual({ ...fixture.patches.at(-1) }, { composerNextStep: 'on' })
+  tree = fixture.renderTree({ composerNextStep: 'on' })
+  control = descendants(tree).find(node => node.type === fixture.Switch)
+  assert.equal(control.props.checked, true)
+  assert.match(inlineText(tree, fixture.Tooltip), /Tab 发送/u)
+  control.props.onChange(false)
+  assert.deepEqual({ ...fixture.patches.at(-1) }, { composerNextStep: 'off' })
+})
 
 test('creative switches show current state inline while detailed help stays in the tooltip', async () => {
   const fixture = await renderPreference({ componentFile: 'client-pages.jsx', componentName: 'CreatePage', locale: zh })

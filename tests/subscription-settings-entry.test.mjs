@@ -7,9 +7,20 @@ test('the complete client registers native slots on desktop and scoped hosts wit
   for (const remote of [false, true]) {
     const host = registerClient(remote)
     const find = name => host.entries.find(entry => entry.options.name === name)
-    const quota = find('conversation.input.right')
-    assert.equal(quota.scope, 'root', 'quota and voice remain available before a session scope mounts')
-    assert.equal(quota.options.inject('session-a').directory, remote ? host.stores.scoped : host.stores.root)
+    const dockName = 'conversation.composer.dock'
+    const dockQuota = find(dockName)
+    assert.equal(dockQuota.scope, 'root')
+    assert.equal(dockQuota.options.inject().preference, host.preference)
+    assert.deepEqual(host.registry.entriesOfSlot(dockName).map(entry => entry.options.id), [
+      'codex-subscription-footer-quota', 'activity', 'usage',
+    ])
+    const composerActions = find('conversation.input.right')
+    assert.equal(composerActions.scope, 'root', 'voice and speed remain available before a session scope mounts')
+    const actions = composerActions.options.inject('session-a')
+    assert.equal(actions.directory, remote ? host.stores.scoped : host.stores.root)
+    assert.deepEqual(Array.from(composerActions.component(actions).props.children, child => child.type.name), [
+      'VoiceCallButton', 'CodexSpeedShortcut',
+    ])
     assert.equal(find('conversation.input.model'), undefined, 'the native picker must retain its label contributions')
     const settings = find('settings.section')
     const oldSettings = settings.options.inject()
@@ -24,11 +35,18 @@ test('the complete client registers native slots on desktop and scoped hosts wit
     const pluginSettings = pluginEntry.options.inject()
     for (const key of ['preference','rpc','accountStatus','diagnostics','defaultModel','t']) assert.equal(pluginSettings[key], oldSettings[key], key)
     assert.equal(pluginSettings.embedded, true)
-    assert.equal(pluginSettings.rpc, quota.options.inject('session-a').rpc)
+    assert.equal(pluginSettings.rpc, actions.rpc)
     const image = { id: 'original' }
     assert.equal(await find('conversation.chat.node').options.inject('session-a').loadImage(image), 'blob:native-image')
     assert.deepEqual(host.images, [{ sessionId: 'session-a', image }])
   }
+})
+
+test('older hosts without the footer dock still register settings and composer actions', () => {
+  const { entries } = registerClient(false, { composerDock: false })
+  assert.equal(entries.some(entry => entry.options.name === 'conversation.composer.dock'), false)
+  assert.ok(entries.some(entry => entry.options.name === 'settings.section'))
+  assert.ok(entries.some(entry => entry.options.name === 'conversation.input.right'))
 })
 
 test('quota shortcut uses the host public navigation without touching the active session', () => {

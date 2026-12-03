@@ -14,6 +14,8 @@ import { createSubscriptionRpcHandler } from '../src/subscription-rpc.js'
 import { PROJECT_URL, accountStatusErrorText, maskEmail, unwrap, usageFailureText, validDate } from '../src/client-shared.js'
 import { quotaReadingIsStale } from '../src/quota-forecast-view.js'
 import { SIGN_IN_RENEW } from '../src/http-failure.js'
+import { selectFooterQuotaWindows } from '../src/sidebar-quota.js'
+import { quotaWarning } from '../src/capability-settings.js'
 
 // Compile the actual components in memory. The hook/clock host below exercises
 // their effects and retained state, without pretending to be browser acceptance.
@@ -627,27 +629,58 @@ test('catalog timeouts explain the failure while retaining an available director
   }
 })
 
-test('both settings entries keep independent HTML radio groups and the same selected preference', async () => {
-  const additions = {
+test('the account forecast has a toggle rather than old model quota display modes', async () => {
+  const patches = [], Switch = named('Switch')
+  const snapshot = { status: 'ready', writable: true, quickQuotaMode: settingsContract.QUICK_QUOTA_MODE_FORECAST }
+  const host = await component('client-preferences.jsx', 'QuotaForecastPreference', { preference: { set: patch => patches.push(patch) }, t: key => key }, {
     './settings-contract.js': settingsContract,
-    './client-shared.js': { usePreferenceSnapshot: () => ({ status: 'ready', writable: true, quickQuotaMode: settingsContract.QUICK_QUOTA_MODE_FORECAST }) },
-  }
-  const props = { preference: {}, t: key => key }
-  const first = await component('client-preferences.jsx', 'QuickQuotaPreference', props, additions)
-  const second = await component('client-preferences.jsx', 'QuickQuotaPreference', props, additions)
-  const radios = host => nodes(host.tree, node => node.type === 'input' && node.props.type === 'radio')
+    './client-primitives.jsx': { Switch },
+    './client-shared.js': { usePreferenceSnapshot: () => snapshot },
+  })
   try {
-    const firstName = radios(first)[0].props.name
-    const secondName = radios(second)[0].props.name
-    assert.notEqual(firstName, secondName)
-    for (const host of [first, second]) {
-      assert.equal(new Set(radios(host).map(node => node.props.name)).size, 1)
-      assert.equal(radios(host).filter(node => node.props.checked).length, 1)
-    }
-    first.render(); second.render()
-    assert.equal(radios(first)[0].props.name, firstName)
-    assert.equal(radios(second)[0].props.name, secondName)
-  } finally { first.dispose(); second.dispose() }
+    const control = () => nodes(host.tree, node => node.type === Switch)[0].props
+    assert.equal(control().checked, true)
+    control().onChange(false)
+    snapshot.quickQuotaMode = settingsContract.QUICK_QUOTA_MODE_PERCENT
+    host.render()
+    assert.equal(control().checked, false)
+    control().onChange(true)
+    assert.deepEqual(patches.map(patch => patch.quickQuotaMode), ['off', 'forecast'])
+    assert.equal(nodes(host.tree, node => node.type === 'input' && node.props.type === 'radio').length, 0)
+  } finally { host.dispose() }
+})
+
+test('dock omits absent windows, reports 0%, and stops refreshing when disabled', async () => {
+  const now = Date.now()
+  const snapshot = { status: 'ready', footerQuotaVisible: true, quotaAlerts: 'important' }
+  const window = (windowSeconds, remainingPercent) => ({ windowSeconds, remainingPercent })
+  const usage = { fetchedAt: now, accountId: 'one', rateLimits: [{ id: 'codex', windows: [window(604_800, 62)] }] }
+  let retaining = 0
+  const footerQuota = { subscribe() {}, getSnapshot: () => ({ usage, now }), retain() { retaining++; return () => { retaining-- } } }
+  const host = await component('client-footer-quota.jsx', 'CodexFooterQuota', { preference: {}, accountStatus: {}, footerQuota, t: key => en[key] ?? key }, {
+    './sidebar-quota.js': { selectFooterQuotaWindows },
+    './capability-settings.js': { quotaWarning },
+    './client-shared.js': { percent: String, usePreferenceSnapshot: () => snapshot, useAccountStatusSnapshot: () => ({}) },
+  })
+  try {
+    const text = () => host.tree.props.children.props.children
+    assert.equal(text(), 'W 62%')
+    assert.ok(!host.tree.props.title.includes('5H'))
+    assert.equal(retaining, 1)
+    usage.rateLimits[0].windows.push(window(18_000, 0))
+    host.render()
+    assert.equal(text(), '5H 0% · W 62%')
+    assert.equal(host.tree.props['data-warning'], true)
+    usage.rateLimits[0].windows.shift()
+    host.render()
+    assert.equal(text(), '5H 0%')
+    usage.rateLimits[0].windows = []
+    host.render()
+    assert.equal(host.tree, null)
+    snapshot.footerQuotaVisible = false
+    host.render()
+    assert.equal(retaining, 0)
+  } finally { host.dispose() }
 })
 
 const connectorAccountKey = settingsContract.CONNECTOR_ACCOUNT_FIELD
@@ -913,11 +946,114 @@ test('unused settings panels do not mount; visited panels and accessible targets
   } finally { h.dispose() }
 })
 
+test('only DSH shows the subscription sign-in notice on the network page', async () => {
+  const snapshot = { executionMode: 'dsh' }
+  const h = await component('client-section.jsx', 'CodexSection', {
+    preference: { load() {}, refreshModels() {} }, accountStatus: { load() {} }, t: key => key,
+  }, {
+    './network-settings.js': networkSettings,
+    './client-shared.js': { useAccountStatusSnapshot: () => ({ account: { authenticated: false } }), usePreferenceSnapshot: () => snapshot },
+  }, (render, props) => {
+    const tree = render(props)
+    const notice = nodes(tree, node => node.type?.name === 'Notices')[0]
+    return [tree, notice.type(notice.props)]
+  })
+  const showsSignIn = () => nodes(h.tree, node => node.props.role === 'status' && node.props.children?.includes('needSignIn')).length > 0
+  try {
+    nodes(h.tree, node => node.props.role === 'tab' && node.props.children === 'settingsTab_network')[0].props.onClick()
+    h.render()
+    assert.equal(showsSignIn(), true)
+    for (const executionMode of ['codex-cli', 'codex-app-server', 'dsh']) {
+      snapshot.executionMode = executionMode
+      h.render()
+      assert.equal(showsSignIn(), executionMode === 'dsh', executionMode)
+    }
+    snapshot.executionMode = 'codex-cli'
+    nodes(h.tree, node => node.props.role === 'tab' && node.props.children === 'settingsTab_tools')[0].props.onClick()
+    h.render()
+    assert.equal(showsSignIn(), true, 'other subscription pages keep their sign-in notice')
+  } finally { h.dispose() }
+})
+
+test('the network page checks each selected native mode and ignores results from a previous mode', async () => {
+  const snapshot = { status: 'ready', writable: true, executionMode: 'dsh', subagentRuntimeInstalled: true, subagentBackendAvailable: true }
+  const preference = { async set(patch) { Object.assign(snapshot, patch); return true } }
+  const probes = []
+  const handler = createSubscriptionRpcHandler({
+    authHandler: () => assert.fail('network mode probe must not call authentication'),
+    nativeConversation: { probe(mode, signal) {
+      const reply = Promise.withResolvers()
+      probes.push({ mode, signal, ...reply })
+      return reply.promise
+    } },
+  })
+  const rpc = { call: (_channel, endpoint, payload, signal) => handler(endpoint, payload, signal) }
+  const openRuntime = () => {}
+  const h = await component('client-pages.jsx', 'NetworkPage', { preference, rpc, openRuntime, t: key => key }, {
+    './network-settings.js': networkSettings,
+    './client-shared.js': { usePreferenceSnapshot: () => snapshot },
+    './rpc-contract.js': { CHANNEL: 'fixture', unwrap },
+  }, (render, props) => {
+    const tree = render(props)
+    const choices = nodes(tree, node => node.props.name === 'codex-execution-mode')[0]
+    return [tree, choices.type(choices.props)]
+  }, { AbortController })
+  const radio = value => nodes(h.tree, node => node.type === 'label' && node.props.children?.[1]?.props?.children === 'networkMode_' + value)[0].props.children[0].props
+  const select = value => { radio(value).onChange(); h.render() }
+  const displays = value => nodes(h.tree, node => node.props.children === value || (Array.isArray(node.props.children) && node.props.children.includes(value))).length > 0
+  try {
+    assert.equal(radio('dsh').checked, true)
+    assert.deepEqual(probes, [])
+    select('codex-cli')
+    assert.equal(radio('codex-cli').checked, true)
+    assert.deepEqual(probes.map(probe => probe.mode), ['codex-cli'])
+    probes[0].resolve({ version: '1.2.3', models: [{ id: 'cli-model', name: 'CLI model' }] })
+    await flush(); h.render()
+    assert.ok(displays('1.2.3') && displays('CLI model'))
+    select('codex-app-server')
+    assert.equal(radio('codex-app-server').checked, true)
+    assert.deepEqual(probes.map(probe => probe.mode), ['codex-cli', 'codex-app-server'])
+    assert.equal(displays('CLI model'), false)
+    probes[1].resolve({ version: '1.2.4', models: [{ id: 'server-model', name: 'App Server model' }] })
+    await flush(); h.render()
+    assert.ok(displays('1.2.4') && displays('App Server model'))
+    h.render({ active: false })
+    h.render({ active: true })
+    assert.equal(probes.at(-1).mode, 'codex-app-server')
+    assert.equal(displays('App Server model'), false)
+    probes.at(-1).reject(new Error('connection closed'))
+    await flush(); h.render()
+    assert.ok(displays('runtimeFailed'))
+    assert.equal(displays('networkRuntimeHint'), false)
+    select('codex-cli')
+    select('dsh')
+    assert.ok(probes.at(-1).signal.aborted)
+    probes.at(-1).resolve({ version: '1.2.5', models: [{ id: 'stale', name: 'Stale result' }] })
+    await flush(); h.render()
+    assert.equal(radio('dsh').checked, true)
+    assert.equal(displays('Stale result'), false)
+    select('codex-app-server')
+    probes.at(-1).resolve(null)
+    await flush(); h.render()
+    assert.ok(displays('networkRuntimeHint'))
+    assert.ok(nodes(h.tree, node => node.props.onClick === openRuntime).length)
+    snapshot.subagentRuntimeInstalled = false
+    h.render()
+    assert.equal(radio('codex-cli').disabled, true)
+    assert.equal(radio('codex-app-server').disabled, true)
+    assert.equal(radio('dsh').disabled, false)
+  } finally { h.dispose() }
+})
+
 test('the OpenAI proxy switch remembers the address and validates it before enabling', async () => {
   const Switch = named('Switch'), Input = named('Input')
   const writes = []
-  const snapshot = { status: 'ready', writable: true }
-  const preference = { async set(patch) { writes.push({ ...patch }); Object.assign(snapshot, patch); return true } }
+  const snapshot = { status: 'ready', writable: true, saving: false }
+  let rejectSave = false
+  const preference = { async set(patch) {
+    if (rejectSave) return false
+    writes.push({ ...patch }); Object.assign(snapshot, patch); return true
+  } }
   const h = await component('client-pages.jsx', 'NetworkPage', { preference, t: key => key }, {
     './network-settings.js': networkSettings,
     './client-shared.js': { usePreferenceSnapshot: () => snapshot },
@@ -927,6 +1063,8 @@ test('the OpenAI proxy switch remembers the address and validates it before enab
   const toggle = () => nodes(h.tree, node => node.type === Switch)[0].props
   try {
     assert.equal(input().value, 'http://127.0.0.1:7890')
+    assert.equal(input()['aria-describedby'], undefined)
+    assert.equal(nodes(h.tree, node => ['networkProxyHint', 'networkModeHint'].includes(node.props.children)).length, 0)
     assert.equal(toggle().checked, false)
     input().onChange({ currentTarget: { value: 'socks5://localhost:7890' } })
     h.render()
@@ -939,15 +1077,51 @@ test('the OpenAI proxy switch remembers the address and validates it before enab
     await toggle().onChange(true)
     h.render()
     assert.equal(toggle().checked, true)
-    assert.equal(input().disabled, true)
+    assert.equal(input().disabled, false)
+    const save = () => nodes(h.tree, node => node.props.type === 'submit' && node.props.children === 'customInstructionsSave')[0]
+    const submit = async () => {
+      let prevented = false
+      const form = nodes(h.tree, node => node.type === 'form' && node.props.children.includes(save()))[0]
+      assert.equal(form.props.children[1], save(), 'Save follows the address field')
+      await form.props.onSubmit({ preventDefault() { prevented = true } })
+      assert.ok(prevented)
+      h.render()
+    }
+    assert.equal(save(), undefined)
+    input().onChange({ currentTarget: { value: 'http://user@localhost:7892' } })
+    h.render()
+    assert.ok(save())
+    assert.equal(writes.length, 1, 'typing does not change the active proxy')
+    await submit()
+    assert.equal(input()['aria-invalid'], true)
+    assert.equal(writes.length, 1)
+    input().onChange({ currentTarget: { value: 'http://localhost:7892/' } })
+    h.render()
+    rejectSave = true
+    await submit()
+    assert.equal(snapshot.openaiProxy, 'https://localhost:7891')
+    assert.equal(input().value, 'http://localhost:7892/')
+    assert.ok(save(), 'a failed save keeps the draft available to retry')
+    rejectSave = false
+    await submit()
+    assert.equal(toggle().checked, true)
+    assert.equal(input().value, 'http://localhost:7892')
+    assert.equal(save(), undefined)
     await toggle().onChange(false)
     h.render()
     assert.equal(toggle().checked, false)
-    assert.equal(input().value, 'https://localhost:7891')
+    assert.equal(input().value, 'http://localhost:7892')
     assert.equal(input().disabled, false)
+    input().onChange({ currentTarget: { value: 'http://localhost:7893' } })
+    h.render()
+    await submit()
+    assert.equal(toggle().checked, false, 'saving an address must not turn the proxy on')
+    assert.equal(save(), undefined)
     assert.deepEqual(writes, [
       { openaiProxyEnabled: true, openaiProxy: 'https://localhost:7891' },
+      { openaiProxy: 'http://localhost:7892', openaiProxyEnabled: true },
       { openaiProxyEnabled: false },
+      { openaiProxy: 'http://localhost:7893', openaiProxyEnabled: false },
     ])
   } finally { h.dispose() }
 })
@@ -1219,6 +1393,9 @@ test('adding an account can copy the OpenAI address even while waiting for the l
   h.window.clearInterval = () => {}
   try {
     click('addAccount')
+    click('browserLogin')
+    await flush(); h.render()
+    assert.deepEqual(calls, [{ endpoint: 'login/start', method: 'browser', openExternal: true, label: 'Account 2' }])
     click('copyLoginAddress')
     await flush(); h.render()
     assert.deepEqual(clipboard, [authUrl])
@@ -1234,11 +1411,6 @@ test('adding an account can copy the OpenAI address even while waiting for the l
     assert.ok(find('loginAddressCopied'))
     assert.equal(find('loginAddressCopyFailed'), undefined)
     assert.equal(find('openLogin').props.href, authUrl)
-  } finally { h.dispose() }
-})
-    click('browserLogin')
-    await flush(); h.render()
-    assert.deepEqual(calls, [{ endpoint: 'login/start', method: 'browser', openExternal: true, label: 'Account 2' }])
     const trigger = find('addAccount')
     const section = () => nodes(h.tree, node => node.type === 'section' && node.props.id === trigger.props['aria-controls'])[0]
     assert.equal(trigger.props['aria-expanded'], true)
@@ -1250,3 +1422,5 @@ test('adding an account can copy the OpenAI address even while waiting for the l
     assert.deepEqual(calls.at(-1), { endpoint: 'login/cancel', id: 'added' })
     assert.equal(section().props.hidden, true)
     assert.equal(returnedFocus, 1)
+  } finally { h.dispose() }
+})
