@@ -1,5 +1,6 @@
 import { REQUEST_BLOCKED, isAccessFailureMessage } from './http-failure.js'
 import { PREFERENCE_FIELDS } from './preference-fields.js'
+import { OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
 import { CONNECTOR_ACCOUNT_FIELD, MAX_CONNECTOR_ACCOUNT_LENGTH, OUTPUT_VERBOSITY_FIELD, SPEED_MODE_FIELD } from './settings-contract.js'
 import { FETCH_ORDER_FIELD, FETCH_ORDER_RELOAD_REQUIRED, validateFetchOrder } from './fetch-order.js'
 import { normalizeSubagentModel } from './subagent-defaults.js'
@@ -267,6 +268,11 @@ export function createSubscriptionRpcHandler({ authHandler, usageReader, account
         let liveSynced = true
         if (endpoint === 'preferences/update') {
           patch = capabilityPatch(payload)
+          if (Object.hasOwn(payload ?? {}, OPENAI_PROXY_FIELD)) {
+            if (payload[OPENAI_PROXY_FIELD]?.length > OPENAI_PROXY_LIMIT) return publicError('invalid-input', 'Invalid OpenAI proxy address')
+            try { patch[OPENAI_PROXY_FIELD] = parseOpenAIProxy(payload[OPENAI_PROXY_FIELD]) }
+            catch { return publicError('invalid-input', 'Invalid OpenAI proxy address') }
+          }
           if (Object.hasOwn(payload ?? {}, CUSTOM_INSTRUCTIONS_FIELD)) {
             const instructions = payload[CUSTOM_INSTRUCTIONS_FIELD]
             if (typeof instructions !== 'string' || instructions.length > CUSTOM_INSTRUCTIONS_LIMIT) {

@@ -11,6 +11,7 @@ import {
   VOICE_CALL_FIELD, VOICE_VOICE_FIELD, VOICE_VOICES, VOICE_LANGUAGE_FIELD, VOICE_LANGUAGES,
 } from './settings-contract.js'
 import { SUBAGENT_EFFORTS } from './subagent-defaults.js'
+import { EXECUTION_MODE_FIELD, EXECUTION_MODES } from './network-settings.js'
 
 // One enum contract feeds persisted Host schemas and RPC writes.
 export const PREFERENCE_FIELDS = Object.freeze({
@@ -20,6 +21,7 @@ export const PREFERENCE_FIELDS = Object.freeze({
   composerPredictions: { choices: ['off', 'on'], default: 'off', error: 'Invalid input prediction setting' },
   composerModelPicker: { choices: COMPOSER_MODEL_PICKER_MODES, default: 'auto', error: 'Invalid composer model picker' },
   connectionMode: { choices: ['sse', 'websocket'], default: 'sse', error: 'Invalid connection mode' },
+  [EXECUTION_MODE_FIELD]: { choices: EXECUTION_MODES, default: 'dsh', error: 'Invalid Codex execution mode' },
   reviewModel: { choices: ['session', 'official'], default: 'session', error: 'Invalid review model' },
   remoteControl: { choices: ['off', 'on'], default: 'off', error: 'Invalid Remote Control setting' },
   otherModels: { choices: ['on', 'off'], default: 'on', error: 'Invalid other-models setting' },

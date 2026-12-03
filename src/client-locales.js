@@ -1,5 +1,18 @@
 
 export const zh = {
+  settingsTab_network: '网络设置',
+  networkProxyTitle: 'OpenAI 代理',
+  networkProxyAddress: '代理地址',
+  networkProxyHint: '用于插件的 OpenAI 和 ChatGPT 请求。支持 HTTP 或 HTTPS 代理，留空时自动使用环境或系统设置。',
+  networkProxyInvalid: '请输入不带账号、密码或路径的 HTTP 或 HTTPS 代理地址。',
+  networkSave: '保存',
+  networkModeTitle: '主对话运行模式',
+  networkMode_dsh: 'DSH（默认）',
+  'networkMode_codex-cli': 'Codex CLI',
+  'networkMode_codex-app-server': 'Codex App Server',
+  networkModeHint: '选择后从下一次 Codex 主对话请求生效。Codex 模式使用 Codex 自带工具，并遵循工作区沙箱。',
+  networkRuntimeHint: '启用 Codex 模式前，请在「联网与工具 → 子任务」中准备 Codex 运行时。',
+  networkRuntimeOpen: '打开联网与工具',
   speedFollowDefault: '跟随默认',
   fetchOrderReloadRequired: '保存时发生冲突或未能完整恢复，当前显示可能不是实际配置。请刷新并核对后再编辑。',
   fetchOrderHint: '按顺序尝试，成功即停止；未列入的来源不会使用。部分来源可能计费。取消或权限拒绝会终止整条链。',
@@ -406,6 +419,19 @@ export const connectorAccountEnglish = {
 }
 
 export const en = {
+  settingsTab_network: 'Network',
+  networkProxyTitle: 'OpenAI proxy',
+  networkProxyAddress: 'Proxy address',
+  networkProxyHint: 'Routes the plugin’s OpenAI and ChatGPT requests. Use an HTTP or HTTPS proxy, or leave blank to use the environment or system settings.',
+  networkProxyInvalid: 'Enter an HTTP or HTTPS proxy address without credentials or a path.',
+  networkSave: 'Save',
+  networkModeTitle: 'Main conversation mode',
+  networkMode_dsh: 'DSH (default)',
+  'networkMode_codex-cli': 'Codex CLI',
+  'networkMode_codex-app-server': 'Codex App Server',
+  networkModeHint: 'Applies to the next Codex request in the main conversation. Codex modes use Codex tools within the workspace sandbox.',
+  networkRuntimeHint: 'Prepare the Codex runtime under Web & tools → Subtasks to enable Codex modes.',
+  networkRuntimeOpen: 'Open Web & tools',
   speedFollowDefault: 'Follow default',
   fetchOrderReloadRequired: 'A conflicting or partially completed save left these settings out of sync. Reload and verify them before editing again.',
   fetchOrderHint: 'Try sources in order and stop on success; unlisted sources are never used. Some sources may charge fees. Cancellation or permission denial ends the entire chain.',

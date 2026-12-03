@@ -1,6 +1,19 @@
 // DSH locale dictionary. Keep keys and placeholders aligned with client-locales.js.
 
 export default {
+  "settingsTab_network": "Réseau",
+  "networkProxyTitle": "Proxy OpenAI",
+  "networkProxyAddress": "Adresse du proxy",
+  "networkProxyHint": "S’applique aux requêtes de l’extension vers OpenAI et ChatGPT. Utilisez HTTP ou HTTPS, ou laissez le champ vide pour utiliser les réglages de l’environnement ou du système.",
+  "networkProxyInvalid": "Saisissez une adresse HTTP ou HTTPS sans identifiants ni chemin.",
+  "networkSave": "Enregistrer",
+  "networkModeTitle": "Mode de la conversation principale",
+  "networkMode_dsh": "DSH (par défaut)",
+  "networkModeHint": "S’applique à la prochaine requête Codex de la conversation principale. Les modes Codex utilisent leurs outils dans le bac à sable de l’espace de travail.",
+  "networkRuntimeHint": "Préparez le moteur Codex dans Web et outils → Sous-tâches.",
+  "networkRuntimeOpen": "Ouvrir Web et outils",
+  "networkMode_codex-cli": "Codex CLI",
+  "networkMode_codex-app-server": "Codex App Server",
   "speedFollowDefault": "Suivre le réglage par défaut",
   fetchOrderReloadRequired: 'Un conflit ou une restauration incomplète est survenu. L’affichage peut différer de la configuration réelle. Rechargez et vérifiez avant de modifier.',
   fetchOrderHint: 'Les sources sont essayées dans l’ordre jusqu’au premier succès ; les autres ne sont jamais utilisées. Certaines peuvent être payantes. Une annulation ou un refus d’autorisation termine toute la chaîne.',

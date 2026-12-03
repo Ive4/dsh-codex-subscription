@@ -9,12 +9,27 @@
 | 安装、重新登录或排查账号错误 | [安装](../README.md#安装) · [登录与额度状态](#sign-in-and-quota-status) |
 | 查看剩余额度或使用重置卡 | [输入框额度](#composer-quota) · [额度重置](#quota-reset) |
 | 选择搜索来源或使用已连接的应用 | [联网搜索](#web-search) · [ChatGPT 连接器](#connectors) |
+| 设置 OpenAI 代理或切换主对话运行模式 | [网络设置](#network-settings) |
 | 调整速度或按 Tab 填入草稿 | [Codex 速度](#codex-speed) · [输入预测](#predictions) |
 | 编辑图片或使用画板绘图 | [图片](#images) · [草图画板](#sketch) |
 | 配对手机或开启语音对话 | [手机远程控制](#phone) · [语音对话](#voice) |
 | 选择长会话的压缩方式 | [上下文压缩](#context-compaction) |
 
 ## 功能说明
+
+<a id="network-settings"></a>
+
+### 网络设置
+
+打开 **设置 → Codex 订阅 → 网络设置**。在 **OpenAI 代理** 中填写 HTTP 或 HTTPS 代理地址，例如 `http://127.0.0.1:7890`。代理必须能从运行 DSH 的机器访问。插件会优先使用该地址访问 OpenAI 和 ChatGPT。清空并保存后，恢复使用环境变量或系统代理。
+
+**主对话运行模式** 从下一次使用 Codex 订阅模型的主对话请求生效。
+
+- **DSH（默认）** 使用 DSH 工具和审批流程。
+- **Codex CLI** 使用 `codex exec` 运行本轮。
+- **Codex App Server** 通过本机 App Server 的标准输入输出运行并流式返回结果。
+
+两种 Codex 模式使用插件当前登录的 ChatGPT 账号，并在 **联网与工具 → 子任务** 中准备 Codex 运行时。DSH 继续保存对话记录，并在每轮传入对话文本和图片。Codex 使用自带工具和当前工作区的沙箱，超出沙箱的审批请求会被拒绝。独立子任务仍由其自己的后端设置控制。
 
 ### 执行中补充指令
 

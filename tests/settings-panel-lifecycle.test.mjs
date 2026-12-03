@@ -883,7 +883,7 @@ test('legacy interop composition keeps connector controls usable without an acco
 })
 
 test('unused settings panels do not mount; visited panels and accessible targets survive navigation', async () => {
-  const pages = Object.fromEntries(['CreatePage','FeatureOverview','ModelsPage','MorePage','QuotaSettingsCard','ToolsPage'].map(name => [name, named(name)]))
+  const pages = Object.fromEntries(['CreatePage','FeatureOverview','ModelsPage','MorePage','NetworkPage','QuotaSettingsCard','ToolsPage'].map(name => [name, named(name)]))
   const roster = accountRoster(connectorAccounts), retry = () => {}
   const h = await component('client-section.jsx', 'CodexSection', {
     preference: { load() {}, refreshModels() {} }, accountStatus: { load() {}, retry }, t: key => key,
@@ -891,7 +891,9 @@ test('unused settings panels do not mount; visited panels and accessible targets
   try {
     const panel = name => nodes(h.tree, node => node.props.role === 'tabpanel' && node.props.id.endsWith(`-${name}`))[0]
     const tab = name => nodes(h.tree, node => node.props.role === 'tab' && node.props.id.endsWith(`-${name}-tab`))[0]
-    assert.equal(nodes(h.tree, node => node.props.role === 'tabpanel').length, 5)
+    assert.equal(nodes(h.tree, node => node.props.role === 'tabpanel').length, 6)
+    tab('network').props.onClick(); h.render()
+    assert.equal(panel('network').props.children.type, pages.NetworkPage)
     assert.equal(panel('more').props.children, false)
     assert.equal(panel('tools').props.children, false)
     assert.equal(tab('more').props['aria-controls'], panel('more').props.id)

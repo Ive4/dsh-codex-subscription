@@ -25,7 +25,7 @@ const wireBytes = message => {
   if (message instanceof Blob) return message.size
 }
 const MODEL_SSE_PROXY_ENV = 'DSH_CODEX_SSE_PROXY'
-const CODEX_HOSTS = new Set([CODEX_AUTH_HOST, CODEX_SUBSCRIPTION_HOST])
+const CODEX_HOSTS = new Set([CODEX_AUTH_HOST, CODEX_SUBSCRIPTION_HOST, 'api.openai.com'])
 const OAUTH_HOSTS = new Set([CODEX_AUTH_HOST])
 
 const networkScope = new AsyncLocalStorage()
@@ -110,6 +110,10 @@ export async function resolveCodexOAuthProxy(options = {}) {
 
 async function resolveCodexProxy(options = {}) {
   const target = options.target ?? new URL(`https://${CODEX_AUTH_HOST}/`)
+  const configured = options.configuredProxy?.()
+  if (configured && ['https:', 'wss:'].includes(target.protocol) && CODEX_HOSTS.has(target.hostname)) {
+    return { url: new URL(configured).href, source: 'proxy' }
+  }
   const env = options.env ?? process.env
   if (bypassesProxy(target.hostname.toLowerCase(), target.port || '443', env.NO_PROXY ?? env.no_proxy)) {
     return { url: undefined, source: 'bypass' }
@@ -239,7 +243,9 @@ async function fetchInCodexScope(scope, fetchBeforeScope, input, init) {
   const proxyFetch = scopedOptions.fetchThroughProxy ?? fetchThroughProxy
   const target = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   if (target.protocol !== 'https:' || !allowedHosts.has(target.hostname)) return fetchBeforeScope(input, init)
-  const dedicatedProxy = target.origin === `https://${CODEX_SUBSCRIPTION_HOST}` && target.pathname === CODEX_MODEL_SSE_PATH
+  const modelEndpoint = target.origin === `https://${CODEX_SUBSCRIPTION_HOST}` && target.pathname === CODEX_MODEL_SSE_PATH
+  const configured = CODEX_HOSTS.has(target.hostname) ? scopedOptions.configuredProxy?.() : undefined
+  const dedicatedProxy = modelEndpoint && !configured
     ? scopedOptions.modelSseProxy
     : undefined
   let route
@@ -253,14 +259,13 @@ async function fetchInCodexScope(scope, fetchBeforeScope, input, init) {
     }
     route = await proxy
   }
-  const hostModelFetch = scopedOptions.requestFetch && target.origin === `https://${CODEX_SUBSCRIPTION_HOST}`
-    && target.pathname === CODEX_MODEL_SSE_PATH && !dedicatedProxy
-  if (hostModelFetch || dedicatedProxy) scopedOptions.onModelFetchPath?.(hostModelFetch ? 'host-fetch' : 'dedicated-proxy')
+  const hostModelFetch = scopedOptions.requestFetch && modelEndpoint && !dedicatedProxy && route.source !== 'proxy'
+  if (modelEndpoint && (hostModelFetch || dedicatedProxy || route.source === 'proxy')) scopedOptions.onModelFetchPath?.(hostModelFetch ? 'host-fetch' : 'dedicated-proxy')
   scopedOptions.onRoute?.(hostModelFetch ? 'host' : route.source)
   try { scopedOptions.onTransport?.('sse') } catch {}
   let response
   try {
-    if (scopedOptions.requestFetch && target.origin === `https://${CODEX_SUBSCRIPTION_HOST}` && target.pathname === CODEX_MODEL_SSE_PATH) {
+    if (scopedOptions.requestFetch && modelEndpoint) {
       const decoded = await uncompressedModelRequest(input, init)
       if (decoded !== init) scopedOptions.onModelRequestCompression?.('zstd-decoded')
       init = decoded
@@ -300,7 +305,7 @@ async function fetchInCodexScope(scope, fetchBeforeScope, input, init) {
     try { scopedOptions.onFetchFailure?.(error) } catch {}
     throw error
   }
-  if (hostModelFetch || dedicatedProxy) scopedOptions.onModelHttpStatus?.(response.status)
+  if (modelEndpoint && (hostModelFetch || dedicatedProxy || route.source === 'proxy')) scopedOptions.onModelHttpStatus?.(response.status)
   return scopedOptions.transformResponse?.(response, target) ?? response
 }
 
@@ -456,7 +461,8 @@ export function createCodexNetworkTransport(options = {}) {
     let routed = false
     let rejectedStatus
     try {
-      const scoped = { ...options, ...connection }
+      const proxy = options.configuredProxy?.()
+      const scoped = { ...options, ...connection, configuredProxy: () => proxy }
       const modelRequest = area === 'model' && connection.requestFetch === true
       const explicitProxy = modelRequest ? (scoped.env ?? process.env)[MODEL_SSE_PROXY_ENV]?.trim() : undefined
       const value = await withCodexNetwork(operation, {
@@ -492,6 +498,7 @@ export function createCodexNetworkTransport(options = {}) {
   }
   return Object.freeze({
     run,
+    resolveProxy: connection => resolveCodexOAuthProxy({ ...options, ...connection }),
     // The SDK consumes the HTTP response and throws its own error on rejection.
     refreshOAuth: (operation, signal) => run('oauth', operation, { hosts: OAUTH_HOSTS, signal, observeHttpFailure: true }),
     beginModelAttempt: () => createModelAttempt({ now, publish: value => remember('model', { ...value, ...(value.status === 'failed' && value.networkFailure ? { code: classifyTransportError({ code: value.networkFailure.match(/\[([A-Z_]+)/)?.[1] }) } : {}) }) }),

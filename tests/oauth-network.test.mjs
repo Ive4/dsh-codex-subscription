@@ -12,6 +12,30 @@ import {
 import { createModels, openaiCodexSubscriptionProvider } from '../src/pi-ai-runtime.js'
 import { createSubscriptionDiagnostics } from '../src/diagnostics.js'
 
+test('the saved OpenAI proxy overrides automatic routes and is live without proxying other services', async () => {
+  const calls = []
+  let configuredProxy = 'http://127.0.0.1:7892/'
+  const network = createCodexNetworkTransport({
+    configuredProxy: () => configuredProxy,
+    env: { HTTPS_PROXY: 'http://127.0.0.1:7890', NO_PROXY: '*', DSH_CODEX_SSE_PROXY: 'http://127.0.0.1:7891' },
+    platform: 'linux',
+    fetchThroughProxy: async (input, _init, proxy) => { calls.push([input, proxy]); return new Response('proxy') },
+  })
+  const model = 'https://chatgpt.com/backend-api/codex/responses'
+  const api = 'https://api.openai.com/v1/models'
+  const unrelated = 'https://example.test/'
+  await network.run('model', async fetch => {
+    assert.equal(await (await fetch(model)).text(), 'proxy')
+    assert.equal(await (await fetch(api)).text(), 'proxy')
+    assert.equal(await (await fetch(unrelated)).text(), 'host')
+  }, { requestFetch: true, fallbackFetch: async () => new Response('host') })
+  assert.deepEqual(calls, [[model, configuredProxy], [api, configuredProxy]])
+  assert.equal(await network.resolveProxy({ target: new URL('wss://chatgpt.com/') }), configuredProxy)
+  assert.equal(await network.resolveProxy({ target: new URL(unrelated) }), undefined)
+  configuredProxy = ''
+  assert.equal(await network.resolveProxy({ target: new URL(model) }), undefined)
+})
+
 test('voice standard HTTPS honors direct and NO_PROXY routing without changing model transport', async () => {
   const original = globalThis.fetch, requests = []
   globalThis.fetch = async () => new Response('normal-fetch')

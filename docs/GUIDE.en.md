@@ -9,12 +9,27 @@
 | Install, sign in again or diagnose an account error | [Install](../README.en.md#install) · [Sign-in and quota status](#sign-in-and-quota-status) |
 | Show remaining quota or use a reset | [Composer quota](#composer-quota) · [Quota reset](#quota-reset) |
 | Pick a search source or use a connected app | [Web search](#web-search) · [ChatGPT connectors](#connectors) |
+| Set an OpenAI proxy or switch the main conversation runtime | [Network settings](#network-settings) |
 | Change response speed or use Tab to fill a draft | [Codex speed](#codex-speed) · [Input predictions](#predictions) |
 | Edit an image or draw on the canvas | [Images](#images) · [Sketch canvas](#sketch) |
 | Pair a phone or start a voice conversation | [Phone remote control](#phone) · [Voice conversations](#voice) |
 | Choose how long conversations are compacted | [Context compaction](#context-compaction) |
 
 ## Feature details
+
+<a id="network-settings"></a>
+
+### Network settings
+
+Open **Settings → Codex Subscription → Network**. Enter an HTTP or HTTPS proxy address such as `http://127.0.0.1:7890` under **OpenAI proxy**. The proxy must be reachable from the machine running DSH. The plugin gives this address priority for OpenAI and ChatGPT requests. Clear the field and save to return to the environment or system proxy settings.
+
+**Main conversation mode** applies to the next main conversation request that uses a Codex subscription model.
+
+- **DSH (default)** uses DSH tools and approvals.
+- **Codex CLI** runs the turn through `codex exec`.
+- **Codex App Server** streams the turn through a local App Server using standard input and output.
+
+Both Codex modes use the ChatGPT account selected in the plugin. Prepare the Codex runtime under **Web & tools → Subtasks**. DSH keeps conversation history and supplies the text and images for each turn. Codex uses its own tools within the current workspace sandbox and declines escalation requests. The subtask backend has its own setting.
 
 ### Add instructions while a task is running
 

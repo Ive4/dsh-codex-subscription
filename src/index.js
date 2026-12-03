@@ -44,7 +44,10 @@ import { createCodexAuthService, DshOAuthCredentialStore } from './credential-st
 import { DshOAuthAccountVault } from './account-vault.js'
 import { openCodexAuthUrl } from './external-url.js'
 import { CodexLoginCoordinator, createCodexRpcHandler } from './login-coordinator.js'
-import { createCodexNetworkTransport, resolveCodexOAuthProxy } from './oauth-network.js'
+import { createCodexNetworkTransport } from './oauth-network.js'
+import { EXECUTION_MODE_FIELD, normalizeExecutionMode, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
+import { createNativeConversation } from './native-conversation.js'
+import { createSubagentTokens } from './subagent-auth.js'
 import { createModels, openaiCodexProvider, openaiCodexSubscriptionProvider } from './pi-ai-runtime.js'
 import { createOfficialModelCatalog, latestCodexLuna, withModelCatalogReady } from './model-catalog.js'
 import { readCapabilitySettings, normalizeSearchDomains, CUSTOM_CONTEXT_OVERRIDES_FIELD, SEARCH_MODE_FIELD, SEARCH_MODES, SEARCH_DOMAINS_FIELD, QUOTA_ALERTS_FIELD, QUOTA_ALERT_MODES, QUOTA_THRESHOLD_FIELDS, MAX_CONTEXT_BUDGET } from './capability-settings.js'
@@ -146,6 +149,7 @@ export function createSearchProviderSwitcher(loader) {
 }
 
 const settingsFields = {
+  [OPENAI_PROXY_FIELD]: z.transform(z.string().max(OPENAI_PROXY_LIMIT), parseOpenAIProxy).default(''),
   webProvidersManagedByDsh: z.boolean().default(false),
   webSearchFallbackProvider: z.string(),
   webFetchFallbackProvider: z.string(),
@@ -181,7 +185,8 @@ export function apply(ctx, config = {}) {
   if (!process.env.NODE_TEST_CONTEXT) diagnosticLog.attach(dshHomePath('state', 'codex-subscription', 'diagnostic-log.jsonl'))
   diagnosticLog.info('plugin', `loaded ${PACKAGE_VERSION}`, `DSH ${hostDshVersion() ?? 'unknown'}, node ${process.version}, ${process.platform}`)
   setAuthFailureLogger((message, detail) => diagnosticLog.error('auth', message, detail))
-  const network = createCodexNetworkTransport()
+  const configuredProxy = () => settings.get()[OPENAI_PROXY_FIELD]
+  const network = createCodexNetworkTransport({ configuredProxy })
   const diagnosticOperations = createDiagnosticOperations()
   ctx.effect(() => ctx.on?.('tools/result', (exec, result) => diagnosticOperations.tool(exec, result)), 'codex-subscription: operation evidence')
   const originalImages = new OriginalImageStore()
@@ -200,7 +205,7 @@ export function apply(ctx, config = {}) {
   const subagentCli = createSubagentCli({ profile: () => ctx.get?.('profileContext') })
   const runtimeManagement = createRuntimeManagement({
     inspect: () => inspectSubagentRuntime(undefined, subagentCli), cli: subagentCli,
-    active: () => subagentBackend?.activeCount() ?? 0,
+    active: () => (subagentBackend?.activeCount() ?? 0) + nativeConversation.activeCount(),
     selectDsh: async () => { if (subagentBackend) await subagentBackend.select('dsh'); else await settings.update({ subagentBackend: 'dsh' }) },
   })
   const modelCatalog = createOfficialModelCatalog({
@@ -236,7 +241,7 @@ export function apply(ctx, config = {}) {
     ctx.llm.emitAdaptersUpdated?.()
     return () => { dispose(); ctx.llm.emitAdaptersUpdated?.() }
   }, 'codex-subscription: Ultra execution preset'))
-  const connection = createSubscriptionConnection({ resolveMode: () => settings.get().connectionMode })
+  const connection = createSubscriptionConnection({ resolveMode: () => settings.get().connectionMode, resolveProxy: network.resolveProxy })
   const requestAccountBySession = new Map()
   // The settings surface edits DSH's own default model instead of keeping a
   // second copy, so every new conversation opens on what the user selected.
@@ -347,6 +352,8 @@ export function apply(ctx, config = {}) {
         reasoningCache: normalizeReasoningCache(settings.get().reasoningCache),
         [DEFAULT_REASONING_EFFORT_FIELD]: normalizeDefaultReasoningEffort(settings.get()[DEFAULT_REASONING_EFFORT_FIELD]),
         connectionMode: settings.get().connectionMode ?? 'sse',
+        [OPENAI_PROXY_FIELD]: configuredProxy() ?? '',
+        [EXECUTION_MODE_FIELD]: normalizeExecutionMode(settings.get()[EXECUTION_MODE_FIELD]),
         reviewModel: settings.get().reviewModel ?? 'session',
         remoteControl: settings.get().remoteControl ?? 'off',
         composerPredictions: settings.get().composerPredictions === 'on' ? 'on' : 'off',
@@ -478,6 +485,8 @@ export function apply(ctx, config = {}) {
       resolveAuth, store,
       refresh: provider.auth.oauth.refresh,
       loadRuntime: () => loadSubagentRuntime({ cli: subagentCli }),
+      resolveProxy: network.resolveProxy,
+      explicitProxy: () => Boolean(configuredProxy()),
       maintenance: runtimeManagement.blocked,
       defaults: subagentDefaults,
       parentSpeed,
@@ -645,6 +654,33 @@ export function apply(ctx, config = {}) {
     }
   }, 'codex-subscription: official model catalog')
   const currentAgent = () => ctx.get?.('agents')?.currentInitiator?.()
+  const nativeConversation = createNativeConversation({
+    mode: () => settings.get()[EXECUTION_MODE_FIELD],
+    agent: currentAgent,
+    policy: session => ctx.get?.('sandboxPolicy')?.resolve({ session }),
+    loadRuntime: async () => {
+      if (runtimeManagement.blocked()) throw new Error('Codex runtime is in maintenance')
+      return loadSubagentRuntime({ cli: subagentCli })
+    },
+    tokens: signal => createSubagentTokens({ resolveAuth, store, refresh: provider.auth.oauth.refresh, signal }),
+    spawn: spec => ctx.get('subprocess').spawn(spec),
+    transportProxy: network.resolveProxy,
+    explicitProxy: () => Boolean(configuredProxy()),
+    homeRoot: dshHomePath('state', 'codex-subscription', 'native-conversations'),
+    instructions: () => settings.get()[CUSTOM_INSTRUCTIONS_FIELD],
+    readImage: (ref, signal) => {
+      const scale = Math.min(1, Math.sqrt(REQUEST_IMAGE_PIXEL_BUDGET / (ref.width * ref.height)))
+      return ctx.attachments.readImageRequest(ref, {
+        width: Math.max(1, Math.floor(ref.width * scale)),
+        height: Math.max(1, Math.floor(ref.height * scale)),
+        maxBytes: REQUEST_IMAGE_MAX_BYTES,
+      }, signal)
+    },
+  })
+  ctx.effect(() => {
+    const unlisten = ctx.on('llm/stream', (options, next) => nativeConversation.stream(options, next))
+    return () => { unlisten?.(); nativeConversation.dispose() }
+  }, 'codex-subscription: native conversation modes')
   const latestLuna = () => latestCodexLuna(modelCatalog.getModels())
   const resolveWebModel = () => {
     const request = currentAgent()?.session.requestContext?.()
@@ -868,7 +904,7 @@ export function apply(ctx, config = {}) {
       recovery: createVoiceTranscriptRecovery(dshHomePath('state', 'codex-subscription', 'voice-transcript-recovery')),
       resultStore: createVoiceResultStore(dshHomePath('state', 'codex-subscription', 'voice-results')),
       flushSession: session => ctx.get?.('sessions')?.flush?.(session),
-      resolveProxy: resolveCodexOAuthProxy,
+      resolveProxy: network.resolveProxy,
       fetch: (input, init) => network.fetch('voice', input, init),
       credentials: signal => readSubscriptionCredentials(resolveAuth, options => store.read(PROVIDER, { ...options, signal }), signal),
       classifyHangUp: createVoiceHangupClassifier({
@@ -881,6 +917,7 @@ export function apply(ctx, config = {}) {
   const remoteControl = createRemoteControl({
     credentials: signal => readSubscriptionCredentials(resolveAuth, options => store.read(PROVIDER, { ...options, signal }), signal),
     WebSocket,
+    resolveProxy: network.resolveProxy,
     fetch: (input, init) => network.fetch('remote', input, init),
     stateFile: dshHomePath('state', 'codex-subscription', 'remote-control.json'),
     debugFile: dshHomePath('state', 'codex-subscription', 'remote-debug.jsonl'),
