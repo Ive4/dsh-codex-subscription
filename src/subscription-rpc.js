@@ -448,7 +448,8 @@ export function createSubscriptionRpcHandler({ authHandler, usageReader, account
     }
     const result = await authHandler(endpoint, payload, signal)
     if (result.ok === true && (endpoint === 'logout' || endpoint === 'account/select' || endpoint === 'account/remove'
-      || (endpoint === 'login/status' && result.value?.authenticated === true))) {
+      || (endpoint === 'login/status' && result.value?.authenticated === true)
+      || (endpoint === 'account/import' && result.value?.activated === true))) {
       // The account transaction has committed. Auxiliary cache failures must not
       // misreport that transaction or prevent the remaining invalidations.
       await applyAccountTransition({

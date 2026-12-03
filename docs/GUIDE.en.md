@@ -71,7 +71,13 @@ Choose **Restore DSH default** in the menu to clear the saved selection in this 
 
 ### Sign-in and quota status
 
-Under **Settings → Codex Subscription → Start → Add account**, select **Copy OpenAI sign-in address** to open the authorization link in a browser of your choice. You can copy the same address again while sign-in is pending. After authorization, the browser redirects to a local callback to return the result to DSH.
+Under **Settings → Codex Subscription → Start**, expand **Add account** and choose **Sign in**. Use **Browser sign-in** or **Device-code sign-in**. While waiting, you can copy the browser link or cancel sign-in from the same section. Before starting, select **Add account** again to collapse it.
+
+Under **Add account → Import**, select **Import from local Codex** to read the Codex CLI credentials on the machine running DSH. The host reads only `CODEX_HOME/auth.json` when an absolute `CODEX_HOME` is set, or `~/.codex/auth.json` when unset. It does not scan for files or read the system keychain. If no file is available, use the plugin's sign-in or the Cockpit import.
+
+For **Cockpit Tools JSON**, paste the **Codex → Export → Cockpit Tools JSON** account export (not a settings backup) and select **Import accounts**. The textbox clears on submission; paste again if you need to retry.
+
+Only ChatGPT OAuth accounts with refresh tokens are supported. Keep credentials private. The plugin validates up to 1 MiB and 100 accounts and saves them through the DSH credential service. Invalid batches are not saved; duplicates are skipped without replacing existing credentials. The first new account becomes active only when no accounts were saved. Import checks the format, not whether OpenAI still accepts the credentials. If needed, use **Sign in again**.
 
 Automatic account switching is **off by default**. With multiple ChatGPT accounts saved, enable **Switch accounts on failure** to recover after quota exhaustion or repeated capacity errors. It changes the active account for future requests in all conversations while ongoing requests can finish. Each step has at most three recovery retries, including at most one retry on the same account; exhausted recovery ends with the original error.
 

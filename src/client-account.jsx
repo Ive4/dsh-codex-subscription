@@ -1,11 +1,17 @@
 import { Hint } from './client-hint.jsx'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Input } from './client-primitives.jsx'
 import { readLoginProgress } from './login-progress.js'
-import { CHANNEL, unwrap, accountStatusErrorText, maskEmail, notifyQuickQuota, accessFailureText } from './client-shared.js'
+import { CHANNEL, unwrap, fill, accountStatusErrorText, maskEmail, notifyQuickQuota, accessFailureText } from './client-shared.js'
 import { isAccessFailureMessage, SIGN_IN_RENEW } from './http-failure.js'
 import { recoveryCall } from './client-recovery.js'
 import { AccountQuota, useAccountQuotas } from './client-account-quota.jsx'
+import { ACCOUNT_IMPORT_MAX_BYTES } from './account-import-contract.js'
+const IMPORT_FAILURES = new Map([
+  ['import-invalid', 'accountImportInvalid'], ['import-too-large', 'accountImportTooLarge'],
+  ['import-unsupported', 'accountImportUnsupported'], ['import-busy', 'accountImportBusy'],
+  ['import-local-missing', 'accountImportLocalMissing'], ['import-local-unreadable', 'accountImportLocalUnreadable'],
+])
 const LOGIN_FAILURES = ['account-claim', 'network', 'token-exchange', 'callback', 'account-mismatch']
 const browserLoginAddress = flow => ['waiting_browser', 'waiting_input'].includes(flow?.phase) ? flow.authUrl : undefined
 export function AccountEmail({ candidate, fallback, t, emailVisible, onClick }) {
@@ -29,6 +35,11 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
   const [loginAddressCopy, setLoginAddressCopy] = useState()
   const [manualCode, setManualCode] = useState('')
   const [adding, setAdding] = useState(false)
+  const [addMethod, setAddMethod] = useState('signin')
+  const [cockpitOpen, setCockpitOpen] = useState(false)
+  const addId = useId()
+  const addTrigger = useRef(null)
+  const restoreAddFocus = useRef(false)
   const [renewId, setRenewId] = useState()
   const accountFlow = adding || renewId !== undefined
   const [removeId, setRemoveId] = useState()
@@ -37,10 +48,21 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
   const accounts = account?.accounts ?? []
   const accountVisibilityKey = `${account?.authenticated === true ? 'signed-in' : 'signed-out'}:${accounts.map(candidate => `${candidate.id ?? ''}:${candidate.active === true}:${candidate.email ?? ''}`).join('|')}`
   const [emailVisibilityKey, setEmailVisibilityKey] = useState(accountVisibilityKey)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
   const [error, setError] = useState()
+  const cockpitText = useRef(null)
+  const importInFlight = useRef(false)
+  const [importResult, setImportResult] = useState()
+  const importing = importResult?.status === 'pending'
+  const busy = working || importing
   const quotas = useAccountQuotas(rpc, signedInIds(account), active, revision)
   const call = (endpoint, payload = {}) => recoveryCall(rpc, endpoint, payload)
+
+  useEffect(() => {
+    if (adding || busy || !restoreAddFocus.current) return
+    restoreAddFocus.current = false
+    if (active) addTrigger.current?.focus()
+  }, [active, adding, busy])
 
   useEffect(() => {
     if (emailVisibilityKey === accountVisibilityKey) return
@@ -113,7 +135,11 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
     setBusy(true); setError(undefined)
     void call('login/cancel', { id: flow.id }).then(next => {
       setFlow(accountFlow ? undefined : next)
-      if (accountFlow) { setAdding(false); setRenewId(undefined); return undefined }
+      if (accountFlow) {
+        if (adding) restoreAddFocus.current = true
+        setAdding(false); setRenewId(undefined)
+        return undefined
+      }
       return call('status').then(account => {
         if (account.authenticated === true) {
           setAccount(account)
@@ -136,13 +162,13 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
     setConfirmSignOut(false)
     setBusy(true); setError(undefined)
     void call('logout').then(next => {
-      setAccount(next); setFlow(undefined); onSignedOut(); notifyQuickQuota()
+      setAccount(next); setFlow(undefined); setImportResult(undefined); onSignedOut(); notifyQuickQuota()
     }).catch(() => setError(t('failed'))).finally(() => setBusy(false))
   }
   const selectAccount = id => {
     setBusy(true); setError(undefined)
     void call('account/select', { id }).then(next => {
-      setAccount(next); onSignedOut(); notifyQuickQuota()
+      setAccount(next); setImportResult(undefined); onSignedOut(); notifyQuickQuota()
     }).catch(() => setError(t('failed'))).finally(() => setBusy(false))
   }
   const removeAccount = id => {
@@ -152,9 +178,64 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
       setAccount(next); setRemoveId(undefined); onSignedOut(); notifyQuickQuota()
     }).catch(() => setError(t('failed'))).finally(() => setBusy(false))
   }
+  const openAdd = () => {
+    setFlow(undefined); setError(undefined); setRenewId(undefined)
+    setAdding(true); setAddMethod('signin'); setCockpitOpen(false); setImportResult(undefined)
+  }
+  const closeAdd = () => {
+    setAdding(false); setRenewId(undefined); setFlow(undefined); setError(undefined); setImportResult(undefined)
+  }
   const signedIn = account?.authenticated === true
   const accountReady = account !== undefined
   const loginVisible = flow !== undefined && !['authenticated', 'failed', 'cancelled'].includes(flow.phase)
+  const accountPromptOpen = signedIn && (confirmSignOut || (removeId !== undefined && accounts.some(candidate => candidate.id === removeId)))
+  const importDisabled = !active || !accountReady || !adding || addMethod !== 'import' || busy || loginVisible || accountPromptOpen
+  const importAccount = async payload => {
+    if (importDisabled || importInFlight.current) return
+    importInFlight.current = true
+    setImportResult({ status: 'pending' })
+    const fail = key => setImportResult({ status: 'error', key })
+    try {
+      if (payload.source === 'cockpit') {
+        const { text } = payload
+        if (text.length > ACCOUNT_IMPORT_MAX_BYTES || new TextEncoder().encode(text).byteLength > ACCOUNT_IMPORT_MAX_BYTES) {
+          return fail('accountImportTooLarge')
+        }
+        if (text.trim() === '') return fail('accountImportInvalid')
+      }
+      const { imported, skipped, activated, account: next } = await call('account/import', payload)
+      if (!Number.isSafeInteger(imported) || imported < 0 || !Number.isSafeInteger(skipped) || skipped < 0 ||
+          typeof activated !== 'boolean' || typeof next?.authenticated !== 'boolean') return fail('accountImportFailed')
+      setFlow(undefined); setRenewId(undefined); setError(undefined)
+      setAdding(false); setRemoveId(undefined); setConfirmSignOut(false)
+      setAccount(next)
+      if (activated) {
+        setEmailVisible(false)
+        onSignedOut()
+        notifyQuickQuota()
+      }
+      setImportResult({ status: 'done', imported, skipped, activated })
+    } catch (error) {
+      fail(IMPORT_FAILURES.get(error?.code) ?? 'accountImportFailed')
+    } finally {
+      importInFlight.current = false
+    }
+  }
+
+  const importLocal = () => {
+    if (importDisabled || importInFlight.current) return
+    setCockpitOpen(false)
+    return importAccount({ source: 'codex-local' })
+  }
+  const importCockpit = event => {
+    event.preventDefault()
+    if (importDisabled || importInFlight.current || !cockpitOpen || !cockpitText.current) return
+    const input = cockpitText.current
+    // The export contains credentials. Keep it out of React state and clear the DOM value on submission.
+    const text = input.value
+    input.value = ''
+    return importAccount({ source: 'cockpit', text })
+  }
 
   const toggleEmail = () => {
     setEmailVisibilityKey(accountVisibilityKey)
@@ -193,7 +274,12 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
   return <div className="codexSubscriptionCard">
     <div className="codexSubscriptionAccountRow">
       <div className="codexSubscriptionStatus" role="status">{accountReady ? signedIn ? t('savedAccounts') : t('disconnected') : t('accountLoading')}</div>
-      <div className="codexSubscriptionActions">{signedIn ? <><Button type="button" variant="outline" disabled={busy || loginVisible} onClick={() => { setFlow(undefined); setError(undefined); setRenewId(undefined); setAdding(true) }}>{t('addAccount')}</Button>{confirmSignOut ? <><Button type="button" variant="outline" disabled={busy} onClick={logout}>{t('signOutConfirm')}</Button><Button type="button" variant="outline" onClick={() => setConfirmSignOut(false)}>{t('removeCancel')}</Button></> : <Button type="button" variant="outline" disabled={busy || loginVisible} onClick={() => setConfirmSignOut(true)}>{t(accounts.length > 1 ? 'signOutAll' : 'logout')}</Button>}</> : accountReady && (flow === undefined || ['failed', 'cancelled'].includes(flow.phase)) ? <><Button type="button" variant="primary" disabled={busy} onClick={() => begin('browser')}>{t('browserLogin')}</Button><Button type="button" variant="outline" disabled={busy} onClick={() => begin('device_code')}>{t('deviceLogin')}</Button></> : null}</div>
+      {signedIn ? <div className="codexSubscriptionActions">
+        {confirmSignOut ? <>
+          <button type="button" className="codexSubscriptionTextButton" data-tone="danger" disabled={busy} onClick={logout}>{t('signOutConfirm')}</button>
+          <button type="button" className="codexSubscriptionTextButton" onClick={() => setConfirmSignOut(false)}>{t('removeCancel')}</button>
+        </> : <button type="button" className="codexSubscriptionTextButton" disabled={busy || loginVisible} onClick={() => setConfirmSignOut(true)}>{t(accounts.length > 1 ? 'signOutAll' : 'logout')}</button>}
+      </div> : null}
     </div>
     {signedIn && accounts.length > 0 ? <div className="codexSubscriptionAccounts">
       {accounts.map(candidate => {
@@ -212,21 +298,63 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
                 begin('browser', { renewId: candidate.id })
               }}>{t('renewAccount')}</Button> : null}
               {candidate.active ? null : <Button type="button" variant="outline" disabled={disabled} onClick={() => selectAccount(candidate.id)}>{t('switchAccount')}</Button>}
-              {accounts.length > 1 ? <Button type="button" variant="outline" disabled={disabled} onClick={() => removeAccount(candidate.id)}>{removeId === candidate.id ? t('removeConfirm') : t('removeAccount')}</Button> : null}
-              {removeId === candidate.id ? <Button type="button" variant="outline" disabled={busy} onClick={() => setRemoveId(undefined)}>{t('removeCancel')}</Button> : null}
+              {accounts.length > 1 && removeId !== candidate.id ? <button type="button" className="codexSubscriptionTextButton" disabled={disabled} onClick={() => removeAccount(candidate.id)}>{t('removeAccount')}</button> : null}
+              {removeId === candidate.id ? <>
+                <button type="button" className="codexSubscriptionTextButton" data-tone="danger" disabled={busy} onClick={() => removeAccount(candidate.id)}>{t('removeConfirm')}</button>
+                <button type="button" className="codexSubscriptionTextButton" onClick={() => setRemoveId(undefined)}>{t('removeCancel')}</button>
+              </> : null}
             </div>
           </div>
           {renewId === candidate.id ? loginContent : null}
         </div>
       })}
     </div> : null}
-    {signedIn && adding && !loginVisible ? <div className="codexSubscriptionFlow"><div className="codexSubscriptionActions">
-      <Button type="button" variant="primary" disabled={busy} onClick={() => begin('browser')}>{t('browserLogin')}</Button>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => begin('browser', { copyAddress: true })}>{t('copyLoginAddress')}</Button>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => begin('device_code')}>{t('deviceLogin')}</Button>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => { setAdding(false); setRenewId(undefined); setFlow(undefined); setError(undefined) }}>{t('cancel')}</Button>
-    </div></div> : null}
-    {renewId === undefined ? loginContent : null}
+    {accountReady ? <div className="codexSubscriptionAddAccount">
+      <button type="button" className="codexSubscriptionAddToggle" ref={addTrigger} id={`${addId}-title`}
+        aria-expanded={adding} aria-controls={addId} disabled={busy || loginVisible} onClick={adding ? closeAdd : openAdd}>{t('addAccount')}</button>
+      <section id={addId} aria-labelledby={`${addId}-title`} hidden={!adding}>
+        {adding ? <div className="codexSubscriptionSettingsDisclosureBody codexSubscriptionAddBody">
+          {loginVisible ? null : <>
+            <div className="codexSubscriptionQuotaModes" role="radiogroup" aria-label={t('addAccount')}>
+              <label className="codexSubscriptionQuotaMode"><input type="radio" name={`${addId}-method`} checked={addMethod === 'signin'} disabled={busy} onChange={() => setAddMethod('signin')} /><span>{t('accountMethodSignIn')}</span></label>
+              <label className="codexSubscriptionQuotaMode"><input type="radio" name={`${addId}-method`} checked={addMethod === 'import'} disabled={busy} onChange={() => setAddMethod('import')} /><span>{t('accountMethodImport')}</span></label>
+            </div>
+            {addMethod === 'signin' ? <div className="codexSubscriptionPreference" role="group" aria-labelledby={`${addId}-signin`}>
+              <span className="codexSubscriptionPreferenceLabel" id={`${addId}-signin`}>{t('accountSignInMethods')}</span>
+              <div className="codexSubscriptionActions codexSubscriptionAddActions">
+                <Button type="button" variant="primary" disabled={busy} onClick={() => begin('browser')}>{t('browserLogin')}</Button>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => begin('device_code')}>{t('deviceLogin')}</Button>
+              </div>
+            </div> : <>
+              <div className="codexSubscriptionPreference" role="group" aria-labelledby={`${addId}-import`}>
+                <span className="codexSubscriptionPreferenceLabel" id={`${addId}-import`}>{t('accountImportSource')}</span>
+                <div className="codexSubscriptionActions codexSubscriptionAddActions">
+                  <Button type="button" variant="outline" disabled={importDisabled} onClick={importLocal}>{t('accountImportCodex')}</Button>
+                  <Button type="button" variant="ghost" disabled={importDisabled} aria-expanded={cockpitOpen} aria-controls={`${addId}-cockpit`} onClick={() => {
+                    setCockpitOpen(!cockpitOpen); setImportResult(undefined)
+                  }}>{t('accountImportCockpit')}</Button>
+                </div>
+              </div>
+              <div id={`${addId}-cockpit`} hidden={!cockpitOpen}>
+                {cockpitOpen && active ? <form className="codexSubscriptionImportForm" onSubmit={importCockpit}>
+                  <label htmlFor={`${addId}-json`}>{t('accountImportPaste')}</label>
+                  <textarea id={`${addId}-json`} ref={cockpitText} rows={4} spellCheck={false} autoComplete="off" autoCapitalize="none" required disabled={importDisabled} />
+                  <Button type="submit" variant="primary" disabled={importDisabled}>{t('accountImportSubmit')}</Button>
+                </form> : null}
+              </div>
+              {importing ? <p role="status">{t('accountImportPending')}</p> : null}
+              {importResult?.status === 'error' ? <p className="codexSubscriptionError" role="alert">{t(importResult.key)}</p> : null}
+            </>}
+          </>}
+          {loginContent}
+        </div> : null}
+      </section>
+    </div> : null}
+    {!adding && renewId === undefined ? loginContent : null}
+    {importResult?.status === 'done' ? <div role="status">
+      {fill(t('accountImportSummary'), { imported: importResult.imported, skipped: importResult.skipped })}
+      {importResult.activated ? ' ' + t('accountImportActivated') : null}
+    </div> : null}
   </div>
 }
 

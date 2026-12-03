@@ -1,6 +1,7 @@
 import { diagnosticLog } from './diagnostic-log.js'
 import { assertCodexAuthUrl } from './external-url.js'
 import { restrictionMessage } from './http-failure.js'
+import { AccountImportError, parseAccountImport, readLocalCodexImport } from './account-import.js'
 
 const LOGIN_METHODS = new Set(['browser', 'device_code'])
 const TERMINAL_PHASES = new Set(['authenticated', 'failed', 'cancelled'])
@@ -16,6 +17,20 @@ const accountStatusError = message => ({
   ok: false,
   error: { code: 'internal', message, details: { issues: [] } },
 })
+
+const IMPORT_MESSAGES = Object.freeze({
+  'import-invalid': 'The input is not a valid Codex account export',
+  'import-too-large': 'The Codex account import exceeds its size or account limit',
+  'import-unsupported': 'Only ChatGPT OAuth accounts with refresh tokens can be imported',
+  'import-busy': 'Finish or cancel the current Codex sign-in before importing',
+  'import-local-missing': 'The local Codex auth.json was not found',
+  'import-local-unreadable': 'The local Codex auth.json could not be read',
+  'import-failed': 'Could not save the Codex accounts',
+})
+const accountStatusErrorForImport = error => {
+  const code = error instanceof AccountImportError && Object.hasOwn(IMPORT_MESSAGES, error.code) ? error.code : 'import-failed'
+  return { ok: false, error: { code, message: IMPORT_MESSAGES[code], details: { issues: [] } } }
+}
 
 const classifyAccountStatusError = error => {
   const message = error instanceof Error ? error.message : ''
@@ -73,6 +88,7 @@ export class CodexLoginCoordinator {
 
   constructor(auth, options = {}) {
     this.auth = auth
+    this.readLocalImport = options.readLocalImport ?? readLocalCodexImport
     this.createId = options.createId ?? (() => crypto.randomUUID())
   }
 
@@ -295,6 +311,25 @@ export class CodexLoginCoordinator {
     return this.accountStatus(options)
   }
 
+  async importAccounts(input, signal) {
+    const assertIdle = () => {
+      const active = this.#sessions.get(this.#activeId)
+      if (active !== undefined && !TERMINAL_PHASES.has(active.view.phase)) throw new AccountImportError('import-busy')
+    }
+    signal?.throwIfAborted()
+    assertIdle()
+    if (input?.source === 'codex-local') {
+      if (!Object.hasOwn(input, 'source') || Object.keys(input).length !== 1) throw new AccountImportError()
+      const text = await this.readLocalImport({ signal })
+      signal?.throwIfAborted()
+      // An interactive login may have started while reading the file.
+      assertIdle()
+      input = { source: 'codex', text }
+    }
+    const candidates = parseAccountImport(input)
+    return publicClone(await this.auth.importAccounts(candidates, { signal }))
+  }
+
   async selectAccount(id) {
     return publicClone(await this.auth.select(id))
   }
@@ -338,6 +373,15 @@ export function createCodexRpcHandler(coordinator, options = {}) {
       if (endpoint === 'login/submit') return ok(await coordinator.submit({ id: input.id, value: input.value }))
       if (endpoint === 'login/cancel') return ok(await coordinator.cancel(input.id))
       if (endpoint === 'logout') return ok(await coordinator.logout({ signal }))
+      if (endpoint === 'account/import') {
+        try {
+          return ok(await coordinator.importAccounts(input, signal))
+        } catch (error) {
+          // Never return (or log) a JSON parser or credential backend error.
+          if (signal.aborted) throw error
+          return accountStatusErrorForImport(error)
+        }
+      }
       if (endpoint === 'account/select') return ok(await coordinator.selectAccount(input.id))
       if (endpoint === 'account/remove') return ok(await coordinator.removeAccount(input.id))
       return badRequest(`unknown Codex auth endpoint: ${endpoint}`)

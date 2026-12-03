@@ -113,6 +113,16 @@ function assertVaultRecord(record) {
 
 const grant = payload => ({ kind: 'grant', payload })
 
+function publicAccounts(payload) {
+  return payload.accounts.map(account => ({
+    id: account.id,
+    label: account.label,
+    active: account.id === payload.activeId,
+    expiresAt: account.credential.expires,
+    ...(account.credential.email === undefined ? {} : { email: account.credential.email }),
+  }))
+}
+
 export class PendingOAuthCredentialStore {
   #credential
 
@@ -179,21 +189,24 @@ export class DshOAuthAccountVault {
     return undefined
   }
 
+  #legacyPayload(credential) {
+    const id = this.createId()
+    if (typeof id !== 'string' || !id) throw new Error('Codex account vault could not create a legacy account id')
+    return {
+      version: VERSION,
+      activeId: id,
+      legacyAccountId: id,
+      accounts: [{ id, label: DEFAULT_LABEL, credential }],
+    }
+  }
+
   async #ensurePayload() {
     const existing = await this.credentials.readRecord(this.key)
     if (existing !== undefined) return assertVaultRecord(existing)
     const legacy = await this.#legacyCredential()
     if (legacy === undefined) return undefined
-    const id = this.createId()
-    const created = await this.credentials.modifyRecord(this.key, current => {
-      if (current !== undefined) return Promise.resolve(current)
-      return Promise.resolve(grant({
-        version: VERSION,
-        activeId: id,
-        legacyAccountId: id,
-        accounts: [{ id, label: DEFAULT_LABEL, credential: legacy.credential }],
-      }))
-    })
+    const payload = this.#legacyPayload(legacy.credential)
+    const created = await this.credentials.modifyRecord(this.key, async current => current === undefined ? grant(payload) : current)
     return assertVaultRecord(created)
   }
 
@@ -226,14 +239,7 @@ export class DshOAuthAccountVault {
   list() {
     return this.#enqueue(async () => {
       const payload = await this.#ensurePayload()
-      if (payload === undefined) return []
-      return payload.accounts.map(account => ({
-        id: account.id,
-        label: account.label,
-        active: account.id === payload.activeId,
-        expiresAt: account.credential.expires,
-        ...(account.credential.email === undefined ? {} : { email: account.credential.email }),
-      }))
+      return payload === undefined ? [] : publicAccounts(payload)
     })
   }
 
@@ -317,6 +323,69 @@ export class DshOAuthAccountVault {
         active: true,
         expiresAt: account.credential.expires,
         ...(account.credential.email === undefined ? {} : { email: account.credential.email }),
+      }
+    })
+  }
+
+  /** Import a validated batch into the grant without writing any legacy reference. */
+  importAccounts(candidates, { signal } = {}) {
+    return this.#enqueue(async () => {
+      signal?.throwIfAborted()
+      if (candidates.length === 0) throw new Error('Codex account import requires at least one credential')
+      const credentials = candidates.map(({ credential: { type, access, refresh, expires, accountId } }) =>
+        assertOAuthCredential({ type, access, refresh, expires, accountId }))
+
+      // Look up the rollback source only if no grant exists. The transaction
+      // uses its current grant, not that preliminary read, as the authority.
+      const saved = await this.credentials.readRecord(this.key)
+      const legacy = saved === undefined ? await this.#legacyCredential() : undefined
+      signal?.throwIfAborted()
+      let imported
+      let activated
+      const committed = await this.credentials.modifyRecord(this.key, async current => {
+        signal?.throwIfAborted()
+        const previous = current !== undefined ? assertVaultRecord(current)
+          : legacy === undefined ? undefined : this.#legacyPayload(legacy.credential)
+        const existing = previous?.accounts ?? []
+        const accounts = [...existing]
+        const labels = new Set(existing.map(account => account.label))
+        let number = existing.length + 1
+        for (const credential of credentials) {
+          if (accounts.some(({ credential: savedCredential }) =>
+            (savedCredential.accountId === credential.accountId
+              && savedCredential.access === credential.access && savedCredential.refresh === credential.refresh)
+            || sameOAuthAccount(savedCredential, credential))) continue
+
+          while (labels.has(`Account ${number}`)) number += 1
+          const id = this.createId()
+          if (typeof id !== 'string' || !id || accounts.some(account => account.id === id)) {
+            throw new Error('Codex account import could not create a unique account id')
+          }
+          accounts.push({ id, label: `Account ${number++}`, credential })
+        }
+        imported = accounts.length - existing.length
+        activated = previous === undefined
+        signal?.throwIfAborted()
+        if (imported === 0 && current !== undefined) return current
+        return grant({
+          ...(current?.payload ?? previous),
+          version: VERSION,
+          activeId: previous?.activeId ?? accounts[0].id,
+          accounts: [...(current?.payload.accounts ?? existing), ...accounts.slice(existing.length)],
+        })
+      })
+      const accounts = publicAccounts(assertVaultRecord(committed))
+      return {
+        imported,
+        skipped: credentials.length - imported,
+        activated,
+        account: {
+          authenticated: true,
+          provider: 'openai-codex',
+          type: 'oauth',
+          expiresAt: accounts.find(account => account.active).expiresAt,
+          accounts,
+        },
       }
     })
   }

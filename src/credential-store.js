@@ -184,6 +184,12 @@ export function createCodexAuthService(models, store, options = {}) {
       }
       return runLogin(() => models.login(PROVIDER, 'oauth', interaction))
     },
+    async importAccounts(candidates, options) {
+      if (accountVault === undefined) throw new Error('Codex multi-account is unavailable')
+      const result = await accountVault.importAccounts(candidates, options)
+      // Match status(), which applies the store’s refresh skew to the active credential.
+      return { ...result, account: { ...result.account, expiresAt: result.account.expiresAt - (store.expirySkewMs ?? 0) } }
+    },
     async select(id) {
       if (accountVault === undefined) throw new Error('Codex multi-account is unavailable')
       await accountVault.select(id)

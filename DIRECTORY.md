@@ -27,4 +27,4 @@ Use a ChatGPT subscription in DeepSeek Harness through independent OAuth sign-in
 dsh plugin --profile web add dsh-codex-subscription
 ```
 
-Do not describe this plugin as reusing a local Codex CLI login, copying `~/.codex/auth.json`, requiring Windows, or providing Claude, Grok, Gemini, or GitHub Copilot subscriptions.
+The plugin supports explicit import from the host's Codex CLI auth.json or from a pasted Cockpit Tools Codex account export. It does not read local credentials in the background, require Windows, or provide Claude, Grok, Gemini, or GitHub Copilot subscriptions.

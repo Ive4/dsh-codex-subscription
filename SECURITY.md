@@ -15,7 +15,7 @@ Do not open a public issue containing access tokens, refresh tokens, account ide
 ## Trust boundary
 
 - The plugin runs with the privileges of the DSH host process.
-- OAuth credentials remain in DSH's host credential service.
+- OAuth credentials retained by the plugin stay in DSH's host credential service. Explicit account import through the authenticated owner RPC either reads the host's fixed Codex auth.json (no client-provided path; regular file only) or submits Cockpit JSON pasted by the user. It never reads the OS keychain and does not return or log tokens or raw import data.
 - The browser settings client uses redacted exact-route RPC handlers inside DSH's native `/api` bridge. On the current DSH host, the carrier authenticates browser/API Peers and checks Host/Origin before dispatch; exact routes require an owner Peer. Native audio endpoints additionally require a matching local Origin/Host. Loopback classification alone is not authentication.
 - Login links are restricted to the HTTPS `auth.openai.com` origin before they are returned or opened.
 - Usage requests are host-side, use a bounded timeout, refuse redirects, and return parsed quota projections rather than provider payloads.

@@ -1221,7 +1221,6 @@ test('adding an account can copy the OpenAI address even while waiting for the l
     click('addAccount')
     click('copyLoginAddress')
     await flush(); h.render()
-    assert.deepEqual(calls, [{ endpoint: 'login/start', method: 'browser', openExternal: false, label: 'Account 2' }])
     assert.deepEqual(clipboard, [authUrl])
     assert.ok(find('loginAddressCopyFailed'))
     assert.ok(nodes(h.tree, node => node.props.readOnly && node.props.value === authUrl).length)
@@ -1237,3 +1236,17 @@ test('adding an account can copy the OpenAI address even while waiting for the l
     assert.equal(find('openLogin').props.href, authUrl)
   } finally { h.dispose() }
 })
+    click('browserLogin')
+    await flush(); h.render()
+    assert.deepEqual(calls, [{ endpoint: 'login/start', method: 'browser', openExternal: true, label: 'Account 2' }])
+    const trigger = find('addAccount')
+    const section = () => nodes(h.tree, node => node.type === 'section' && node.props.id === trigger.props['aria-controls'])[0]
+    assert.equal(trigger.props['aria-expanded'], true)
+    assert.ok(nodes(section(), node => node === find('manualCode')).length)
+    let returnedFocus = 0
+    trigger.props.ref.current = { focus() { returnedFocus++ } }
+    click('cancel')
+    await flush(); h.render()
+    assert.deepEqual(calls.at(-1), { endpoint: 'login/cancel', id: 'added' })
+    assert.equal(section().props.hidden, true)
+    assert.equal(returnedFocus, 1)

@@ -85,8 +85,8 @@ export const STYLE = `
 .codexSubscriptionUsageCard{padding:12px 14px;gap:9px}
 .codexSubscriptionPreferencesCard{padding:12px 14px;gap:10px}
 .codexCustomInstructions{display:grid;gap:6px;font-size:13px}
-.codexCustomInstructions textarea{box-sizing:border-box;width:100%;min-height:64px;resize:vertical;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;padding:6px 8px}
-.codexCustomInstructions textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.codexCustomInstructions textarea,.codexSubscriptionImportForm textarea{box-sizing:border-box;width:100%;min-height:64px;resize:vertical;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;padding:6px 8px}
+.codexCustomInstructions textarea:focus-visible,.codexSubscriptionImportForm textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 .codexCustomInstructions>.dcsButton{justify-self:end}
 .codexSubscriptionPreference{min-height:32px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .codexSubscriptionPreferenceCopy{display:flex;min-width:0;flex-direction:column;gap:2px}
@@ -144,6 +144,19 @@ export const STYLE = `
 .codexSubscriptionDot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-dimmed)}
 .codexSubscriptionDot[data-state=connected]{background:var(--dsw-alias-state-success-primary)}
 .codexSubscriptionDot[data-state=disconnected]{background:var(--dsw-alias-state-error-primary)}
+.codexSubscriptionTextButton{min-height:28px;padding:0 4px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.codexSubscriptionTextButton:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.codexSubscriptionTextButton:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:1px}
+.codexSubscriptionTextButton:disabled{cursor:not-allowed;opacity:.5}
+.codexSubscriptionTextButton[data-tone=danger]{color:var(--dsw-alias-state-error-primary)}
+.codexSubscriptionAddToggle{appearance:none;border:0;background:transparent;font:inherit;text-align:start}
+.codexSubscriptionAddToggle:disabled{cursor:not-allowed;opacity:.6}
+.codexSubscriptionAddBody{display:flex;flex-direction:column;gap:8px;min-width:0}
+.codexSubscriptionAddBody>.codexSubscriptionQuotaModes{align-self:flex-start}
+.codexSubscriptionAddBody .codexSubscriptionQuotaModes .codexSubscriptionQuotaMode{white-space:normal;overflow-wrap:anywhere}
+.codexSubscriptionAddActions{width:auto;max-width:100%}
+.codexSubscriptionImportForm{display:grid;gap:8px;min-width:0;font-size:13px;line-height:20px}
+.codexSubscriptionImportForm>button{justify-self:end}
 .codexSubscriptionActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .codexSubscriptionFlow{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:10px;background:var(--dsw-alias-bg-module-platform)}
 .codexSubscriptionFlow p{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
@@ -386,13 +399,14 @@ a.codexVoiceCall{display:flex;align-items:center;justify-content:center;box-sizi
 .codexVoiceTool[aria-pressed=true]{color:var(--dsw-alias-label-tertiary)}
 
 /* Every fold-out in the settings reads as pressable: a full-width row, a chevron on the right that turns when it opens, a hover state. */
-.codexSubscriptionHistory>summary,.codexSubscriptionSearchOptions>summary,.codexSubscriptionRuntime summary,.codexSubscriptionDiagnostics details>summary,.codexImageDetails summary{display:flex;align-items:center;gap:8px;width:auto;box-sizing:border-box;min-height:32px;margin:0 -10px;padding:4px 10px;border-radius:8px;list-style:none;cursor:pointer;user-select:none;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);transition:background .12s}
+.codexSubscriptionHistory>summary,.codexSubscriptionSearchOptions>summary,.codexSubscriptionRuntime summary,.codexSubscriptionDiagnostics details>summary,.codexImageDetails summary,.codexSubscriptionAddToggle{display:flex;align-items:center;gap:8px;width:auto;box-sizing:border-box;min-height:32px;margin:0 -10px;padding:4px 10px;border-radius:8px;list-style:none;cursor:pointer;user-select:none;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);transition:background .12s}
 .codexSubscriptionHistory>summary::-webkit-details-marker,.codexSubscriptionSearchOptions>summary::-webkit-details-marker,.codexSubscriptionRuntime summary::-webkit-details-marker,.codexSubscriptionDiagnostics details>summary::-webkit-details-marker,.codexImageDetails summary::-webkit-details-marker{display:none}
-.codexSubscriptionHistory>summary::after,.codexSubscriptionSearchOptions>summary::after,.codexSubscriptionRuntime summary::after,.codexSubscriptionDiagnostics details>summary::after,.codexImageDetails summary::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid var(--dsw-alias-label-tertiary);border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s,border-color .12s}
-.codexSubscriptionHistory[open]>summary::after,.codexSubscriptionSearchOptions[open]>summary::after,.codexSubscriptionRuntime details[open]>summary::after,.codexSubscriptionDiagnostics details[open]>summary::after,.codexImageDetails[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
-.codexSubscriptionHistory>summary:hover,.codexSubscriptionSearchOptions>summary:hover,.codexSubscriptionRuntime summary:hover,.codexSubscriptionDiagnostics details>summary:hover,.codexImageDetails summary:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.codexSubscriptionHistory>summary:hover::after,.codexSubscriptionSearchOptions>summary:hover::after,.codexSubscriptionRuntime summary:hover::after,.codexSubscriptionDiagnostics details>summary:hover::after,.codexImageDetails summary:hover::after{border-color:var(--dsw-alias-label-primary)}
-.codexSubscriptionHistory>summary:focus-visible,.codexSubscriptionSearchOptions>summary:focus-visible,.codexSubscriptionRuntime summary:focus-visible,.codexSubscriptionDiagnostics details>summary:focus-visible,.codexImageDetails summary:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:0}
+.codexSubscriptionHistory>summary::after,.codexSubscriptionSearchOptions>summary::after,.codexSubscriptionRuntime summary::after,.codexSubscriptionDiagnostics details>summary::after,.codexImageDetails summary::after,.codexSubscriptionAddToggle::after{content:"";flex:none;margin-left:auto;width:7px;height:7px;border:solid var(--dsw-alias-label-tertiary);border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s,border-color .12s}
+.codexSubscriptionHistory[open]>summary::after,.codexSubscriptionSearchOptions[open]>summary::after,.codexSubscriptionRuntime details[open]>summary::after,.codexSubscriptionDiagnostics details[open]>summary::after,.codexImageDetails[open]>summary::after,.codexSubscriptionAddToggle[aria-expanded=true]::after{transform:translateY(2px) rotate(-135deg)}
+.codexSubscriptionHistory>summary:hover,.codexSubscriptionSearchOptions>summary:hover,.codexSubscriptionRuntime summary:hover,.codexSubscriptionDiagnostics details>summary:hover,.codexImageDetails summary:hover,.codexSubscriptionAddToggle:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
+.codexSubscriptionHistory>summary:hover::after,.codexSubscriptionSearchOptions>summary:hover::after,.codexSubscriptionRuntime summary:hover::after,.codexSubscriptionDiagnostics details>summary:hover::after,.codexImageDetails summary:hover::after,.codexSubscriptionAddToggle:not(:disabled):hover::after{border-color:var(--dsw-alias-label-primary)}
+.codexSubscriptionHistory>summary:focus-visible,.codexSubscriptionSearchOptions>summary:focus-visible,.codexSubscriptionRuntime summary:focus-visible,.codexSubscriptionDiagnostics details>summary:focus-visible,.codexImageDetails summary:focus-visible,.codexSubscriptionAddToggle:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:0}
+.codexSubscriptionAddToggle{width:calc(100% + 20px)}
 .codexSubscriptionSearchOptions>summary>span{float:none;margin-left:auto;font-weight:400}
 .codexSubscriptionSearchOptions>summary::after{margin-left:6px}
 .codexSubscriptionRuntime summary{font-size:12px}
