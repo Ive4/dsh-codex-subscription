@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { Hint, SettingsLabel } from './client-hint.jsx'
 import { Button, Input, Switch, IconChevronRightOutline14 } from './client-primitives.jsx'
-import { EXECUTION_MODE_FIELD, EXECUTION_MODES, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
+import { DEFAULT_OPENAI_PROXY, EXECUTION_MODE_FIELD, EXECUTION_MODES, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
 import { usePreferenceSnapshot } from './client-shared.js'
 import { CapabilityPreferences } from './capability-preferences.jsx'
 import { DefaultModelPreference } from './default-model-preferences.jsx'
@@ -314,37 +314,41 @@ export function MorePage({ preference, rpc, t, diagnostics, active = true }) {
 
 export function NetworkPage({ preference, t, openRuntime }) {
   const snapshot = usePreferenceSnapshot(preference)
-  const saved = snapshot[OPENAI_PROXY_FIELD] ?? ''
+  const saved = snapshot[OPENAI_PROXY_FIELD] ?? DEFAULT_OPENAI_PROXY
+  const enabled = snapshot[OPENAI_PROXY_ENABLED_FIELD] === true
   const [draft, setDraft] = useState(null)
   const [invalid, setInvalid] = useState(false)
   const id = useId()
   const disabled = !ready(snapshot) || snapshot.saving
   const proxy = draft ?? saved
   const nativeAvailable = snapshot.subagentRuntimeInstalled && snapshot.subagentBackendAvailable
-  async function save(event) {
-    event.preventDefault()
-    let value
-    try { value = parseOpenAIProxy(proxy) }
-    catch { setInvalid(true); return }
-    if (value === saved || await preference.set({ [OPENAI_PROXY_FIELD]: value })) {
+  async function setProxyEnabled(next) {
+    const patch = { [OPENAI_PROXY_ENABLED_FIELD]: next }
+    if (next) {
+      try { patch[OPENAI_PROXY_FIELD] = parseOpenAIProxy(proxy) || DEFAULT_OPENAI_PROXY }
+      catch { setInvalid(true); return }
+    }
+    if (await preference.set(patch)) {
       setDraft(null)
       setInvalid(false)
     }
   }
   return <div className="codexSubscriptionAdvancedPreferences">
     <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-labelledby={`${id}-proxy`}>
-      <h3 id={`${id}-proxy`}>{t('networkProxyTitle')}</h3>
-      <form onSubmit={save}>
+      <div className="codexSubscriptionPreference">
+        <h3 id={`${id}-proxy`}>{t('networkProxyTitle')}</h3>
+        <Switch checked={enabled} onChange={setProxyEnabled} disabled={disabled} label={t('networkProxyTitle')} />
+      </div>
+      <div>
         <label htmlFor={`${id}-address`}>{t('networkProxyAddress')}</label>
         <div className="codexSubscriptionProxyControls">
-          <Input className="codexSubscriptionInput" type="text" id={`${id}-address`} value={proxy} placeholder="http://127.0.0.1:7890"
-            autoComplete="off" spellCheck={false} maxLength={OPENAI_PROXY_LIMIT} disabled={disabled} aria-invalid={invalid || undefined}
+          <Input className="codexSubscriptionInput" type="text" id={`${id}-address`} value={proxy} placeholder={DEFAULT_OPENAI_PROXY}
+            autoComplete="off" spellCheck={false} maxLength={OPENAI_PROXY_LIMIT} disabled={disabled || enabled} aria-invalid={invalid || undefined}
             aria-describedby={`${id}-proxy-description`} onChange={event => { setDraft(event.currentTarget.value); setInvalid(false) }} />
-          <Button variant="outline" size="sm" type="submit" disabled={disabled || proxy === saved}>{t('networkSave')}</Button>
         </div>
         <p id={`${id}-proxy-description`}>{t('networkProxyHint')}</p>
         {invalid ? <p className="codexSubscriptionError" role="alert">{t('networkProxyInvalid')}</p> : null}
-      </form>
+      </div>
     </section>
     <section className="codexSubscriptionCard codexSubscriptionPreferencesCard" aria-label={t('networkModeTitle')}>
       <h3>{t('networkModeTitle')}</h3>

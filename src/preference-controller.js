@@ -1,5 +1,5 @@
 import { CHANNEL, unwrap } from './rpc-contract.js'
-import { EXECUTION_MODE_FIELD, normalizeExecutionMode, OPENAI_PROXY_FIELD } from './network-settings.js'
+import { EXECUTION_MODE_FIELD, normalizeExecutionMode, readOpenAIProxySettings } from './network-settings.js'
 import { normalizeReasoningCache } from './preference-fields.js'
 import { FETCH_ORDER_FIELD, FETCH_ORDER_RELOAD_REQUIRED } from './fetch-order.js'
 import { normalizeSubagentModel, normalizeSubagentEffort } from './subagent-defaults.js'
@@ -97,7 +97,7 @@ export function createPreferenceController(rpc) {
       autoQuotaRetry: normalizeAutoQuotaRetry(value?.[AUTO_QUOTA_RETRY_FIELD]),
       accountFailover: normalizeAccountFailover(value?.[ACCOUNT_FAILOVER_FIELD]),
       connectionMode: value?.connectionMode === 'websocket' ? 'websocket' : 'sse',
-      [OPENAI_PROXY_FIELD]: value?.[OPENAI_PROXY_FIELD] ?? '',
+      ...readOpenAIProxySettings(value),
       [EXECUTION_MODE_FIELD]: normalizeExecutionMode(value?.[EXECUTION_MODE_FIELD]),
       reviewModel: value?.reviewModel === 'official' ? 'official' : 'session',
       remoteControl: value?.remoteControl === 'on' ? 'on' : 'off',
@@ -200,7 +200,7 @@ export function createPreferenceController(rpc) {
         [AUTO_QUOTA_RETRY_FIELD]: normalizeAutoQuotaRetry(value?.[AUTO_QUOTA_RETRY_FIELD]),
         [ACCOUNT_FAILOVER_FIELD]: normalizeAccountFailover(value?.[ACCOUNT_FAILOVER_FIELD]),
         connectionMode: value?.connectionMode === 'websocket' ? 'websocket' : 'sse',
-        [OPENAI_PROXY_FIELD]: value?.[OPENAI_PROXY_FIELD] ?? '',
+        ...readOpenAIProxySettings(value),
         [EXECUTION_MODE_FIELD]: normalizeExecutionMode(value?.[EXECUTION_MODE_FIELD]),
         reviewModel: value?.reviewModel === 'official' ? 'official' : 'session',
         remoteControl: value?.remoteControl === 'on' ? 'on' : 'off',

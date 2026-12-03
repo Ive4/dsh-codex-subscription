@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import test from 'node:test'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import * as settingsContract from '../src/settings-contract.js'
+import * as networkSettings from '../src/network-settings.js'
 import { en, zh } from '../src/client-locales.js'
 import { registerLegacyModelPicker, watchComposerModelPickerConflict } from '../src/client-model-picker-slot.js'
 import { createPreferenceController } from '../src/preference-controller.js'
@@ -912,6 +913,45 @@ test('unused settings panels do not mount; visited panels and accessible targets
   } finally { h.dispose() }
 })
 
+test('the OpenAI proxy switch remembers the address and validates it before enabling', async () => {
+  const Switch = named('Switch'), Input = named('Input')
+  const writes = []
+  const snapshot = { status: 'ready', writable: true }
+  const preference = { async set(patch) { writes.push({ ...patch }); Object.assign(snapshot, patch); return true } }
+  const h = await component('client-pages.jsx', 'NetworkPage', { preference, t: key => key }, {
+    './network-settings.js': networkSettings,
+    './client-shared.js': { usePreferenceSnapshot: () => snapshot },
+    './client-primitives.jsx': { Switch, Input, Button: named('Button') },
+  })
+  const input = () => nodes(h.tree, node => node.type === Input)[0].props
+  const toggle = () => nodes(h.tree, node => node.type === Switch)[0].props
+  try {
+    assert.equal(input().value, 'http://127.0.0.1:7890')
+    assert.equal(toggle().checked, false)
+    input().onChange({ currentTarget: { value: 'socks5://localhost:7890' } })
+    h.render()
+    await toggle().onChange(true)
+    h.render()
+    assert.equal(input()['aria-invalid'], true)
+    assert.deepEqual(writes, [])
+    input().onChange({ currentTarget: { value: 'https://localhost:7891/' } })
+    h.render()
+    await toggle().onChange(true)
+    h.render()
+    assert.equal(toggle().checked, true)
+    assert.equal(input().disabled, true)
+    await toggle().onChange(false)
+    h.render()
+    assert.equal(toggle().checked, false)
+    assert.equal(input().value, 'https://localhost:7891')
+    assert.equal(input().disabled, false)
+    assert.deepEqual(writes, [
+      { openaiProxyEnabled: true, openaiProxy: 'https://localhost:7891' },
+      { openaiProxyEnabled: false },
+    ])
+  } finally { h.dispose() }
+})
+
 test('sticky settings backdrop uses browser-decoded colors, skips transparency and repaints on theme changes', async () => {
   // Pixel values are the browser boundary, not another CSS color parser.
   // Actual Chromium color decoding is covered by the recorded UI acceptance.
@@ -1151,5 +1191,49 @@ test('the expired account action starts browser renewal directly and keeps the d
     click('deviceLogin')
     await flush(); h.render()
     assert.deepEqual(calls.at(-1), { endpoint: 'login/start', method: 'device_code', openExternal: true, renewId: 'expired' })
+  } finally { h.dispose() }
+})
+
+test('adding an account can copy the OpenAI address even while waiting for the local callback', async () => {
+  const calls = [], clipboard = []
+  const authUrl = 'https://auth.openai.com/oauth/authorize?state=fixture'
+  const h = await component('client-account.jsx', 'AccountCard', {
+    account: { authenticated: true, accounts: [{ id: 'existing', active: true }] },
+    t: key => key, setAccount() {}, onSignedOut() {},
+    rpc: { async call(_channel, endpoint, payload) {
+      calls.push({ endpoint, ...payload })
+      return endpoint === 'login/status'
+        ? { id: 'added', phase: 'waiting_input', authUrl, prompt: { placeholder: 'http://localhost:1455/auth/callback' } }
+        : { id: 'added', phase: 'waiting_browser', authUrl }
+    } },
+  }, { './client-account-quota.jsx': { useAccountQuotas: () => ({ entries: {} }) } }, undefined, {
+    navigator: { clipboard: { async writeText(text) {
+      clipboard.push(text)
+      if (clipboard.length === 1) throw new Error('Clipboard unavailable')
+    } } },
+  })
+  const find = key => nodes(h.tree, node => node.props.children === key)[0]
+  const click = key => { find(key).props.onClick(); h.render() }
+  let poll
+  h.window.setInterval = run => { poll = run; return 1 }
+  h.window.clearInterval = () => {}
+  try {
+    click('addAccount')
+    click('copyLoginAddress')
+    await flush(); h.render()
+    assert.deepEqual(calls, [{ endpoint: 'login/start', method: 'browser', openExternal: false, label: 'Account 2' }])
+    assert.deepEqual(clipboard, [authUrl])
+    assert.ok(find('loginAddressCopyFailed'))
+    assert.ok(nodes(h.tree, node => node.props.readOnly && node.props.value === authUrl).length)
+    poll()
+    await flush(); h.render()
+    assert.ok(find('manualCode'))
+    click('copyLoginAddress')
+    await flush(); h.render()
+    assert.deepEqual(clipboard, [authUrl, authUrl])
+    assert.deepEqual(calls.slice(1), [{ endpoint: 'login/status', id: 'added' }])
+    assert.ok(find('loginAddressCopied'))
+    assert.equal(find('loginAddressCopyFailed'), undefined)
+    assert.equal(find('openLogin').props.href, authUrl)
   } finally { h.dispose() }
 })

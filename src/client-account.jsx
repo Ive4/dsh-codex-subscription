@@ -7,6 +7,7 @@ import { isAccessFailureMessage, SIGN_IN_RENEW } from './http-failure.js'
 import { recoveryCall } from './client-recovery.js'
 import { AccountQuota, useAccountQuotas } from './client-account-quota.jsx'
 const LOGIN_FAILURES = ['account-claim', 'network', 'token-exchange', 'callback', 'account-mismatch']
+const browserLoginAddress = flow => ['waiting_browser', 'waiting_input'].includes(flow?.phase) ? flow.authUrl : undefined
 export function AccountEmail({ candidate, fallback, t, emailVisible, onClick }) {
   if (typeof candidate?.email !== 'string' || candidate.email.length === 0) {
     return <span title={t('emailUnavailable')}>{fallback ?? candidate?.label ?? t('emailUnavailable')}</span>
@@ -25,6 +26,7 @@ const signedInIds = account => account?.authenticated === true ? (account.accoun
 export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active = true, revision }) {
   const [flow, setFlow] = useState()
   const flowGeneration = useRef(0)
+  const [loginAddressCopy, setLoginAddressCopy] = useState()
   const [manualCode, setManualCode] = useState('')
   const [adding, setAdding] = useState(false)
   const [renewId, setRenewId] = useState()
@@ -83,10 +85,26 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
     return () => { live = false; window.clearInterval(timer) }
   }, [flow?.id, flow?.phase, accountFlow, busy])
 
-  const begin = (method, target = adding ? { label: `Account ${accounts.length + 1}` } : {}) => {
+  const copyLoginAddress = async current => {
+    const address = browserLoginAddress(current)
+    if (!address) return
+    const generation = flowGeneration.current
+    let copied
+    try {
+      await navigator.clipboard.writeText(address)
+      copied = true
+    } catch { copied = false }
+    if (generation === flowGeneration.current) setLoginAddressCopy(copied)
+  }
+  const begin = (method, { copyAddress = false, ...target } = {}) => {
     flowGeneration.current += 1
     setFlow(undefined); setBusy(true); setError(undefined)
-    void call('login/start', { method, openExternal: true, ...target }).then(setFlow)
+    setLoginAddressCopy(undefined)
+    const accountTarget = adding && target.renewId === undefined ? { label: `Account ${accounts.length + 1}` } : target
+    void call('login/start', { method, openExternal: !copyAddress, ...accountTarget }).then(next => {
+      setFlow(next)
+      if (copyAddress) void copyLoginAddress(next)
+    })
       .catch(() => setError(t('failed'))).finally(() => setBusy(false))
   }
   const cancel = () => {
@@ -143,17 +161,33 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
     setEmailVisible(value => emailVisibilityKey === accountVisibilityKey ? !value : true)
   }
   const emailVisibleForAccount = emailVisible && emailVisibilityKey === accountVisibilityKey
+  const authAddress = browserLoginAddress(flow)
+  const waitingForCallback = flow?.phase === 'waiting_input'
   const loginContent = <>
     {flow?.phase === 'waiting_device' ? <div className="codexSubscriptionFlow"><p>{t('deviceHint')}</p><code className="codexSubscriptionCode">{flow.deviceCode?.userCode}</code><a href={flow.deviceCode?.verificationUri} target="_blank" rel="noreferrer">{t('openLogin')}</a><p>{t('waiting')}</p><Button type="button" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button></div> : null}
-    {flow?.phase === 'waiting_input' ? <form className="codexSubscriptionFlow" onSubmit={submit}><p>{t('manualCode')}</p><Input className="codexSubscriptionInput" value={manualCode} onChange={event => setManualCode(event.currentTarget.value)} autoComplete="off" spellCheck={false} /><div className="codexSubscriptionActions"><Button type="submit" variant="primary" disabled={busy || manualCode.trim() === ''}>{t('submit')}</Button><Button type="button" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button></div></form> : null}
-    {((renewId !== undefined && busy && flow === undefined) || ['starting', 'waiting_browser'].includes(flow?.phase)) ? <div className="codexSubscriptionFlow">
+    {((renewId !== undefined && busy && flow === undefined) || ['starting', 'waiting_browser', 'waiting_input'].includes(flow?.phase)) ? <form className="codexSubscriptionFlow" onSubmit={submit}>
       <p role="status">{t(renewId === undefined ? 'waiting' : 'renewAccountHint')}</p>
       <div className="codexSubscriptionActions">
-        {flow?.authUrl === undefined ? null : <a href={flow.authUrl} target="_blank" rel="noreferrer">{t('openLogin')}</a>}
+        {authAddress ? <>
+          <a href={authAddress} target="_blank" rel="noreferrer">{t('openLogin')}</a>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => copyLoginAddress(flow)}>{t('copyLoginAddress')}</Button>
+        </> : null}
         {renewId === undefined ? null : <Button type="button" variant="outline" disabled={busy} onClick={() => begin('device_code', { renewId })}>{t('deviceLogin')}</Button>}
         {flow === undefined ? null : <Button type="button" variant="outline" disabled={busy} onClick={cancel}>{t('cancel')}</Button>}
       </div>
-    </div> : null}
+      {authAddress && loginAddressCopy === true ? <p role="status">{t('loginAddressCopied')}</p> : null}
+      {authAddress && loginAddressCopy === false ? <>
+        <p className="codexSubscriptionError" role="alert">{t('loginAddressCopyFailed')}</p>
+        <Input className="codexSubscriptionInput" value={authAddress} readOnly aria-label={t('copyLoginAddress')} onFocus={event => event.currentTarget.select()} />
+      </> : null}
+      {waitingForCallback ? <>
+        <label>
+          <span>{t('manualCode')}</span>
+          <Input className="codexSubscriptionInput" value={manualCode} onChange={event => setManualCode(event.currentTarget.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        <div className="codexSubscriptionActions"><Button type="submit" variant="primary" disabled={busy || manualCode.trim() === ''}>{t('submit')}</Button></div>
+      </> : null}
+    </form> : null}
     {flow?.phase === 'failed' || error !== undefined ? <p className="codexSubscriptionError" role="alert">{error ?? (isAccessFailureMessage(flow?.error) ? accessFailureText(flow.error, t) : LOGIN_FAILURES.includes(flow?.failure) ? t(`failed_${flow.failure.replace('-', '_')}`) : t('failed'))}</p> : null}
   </>
   return <div className="codexSubscriptionCard">
@@ -186,7 +220,12 @@ export function AccountCard({ rpc, t, account, setAccount, onSignedOut, active =
         </div>
       })}
     </div> : null}
-    {signedIn && adding && !loginVisible ? <div className="codexSubscriptionFlow"><div className="codexSubscriptionActions"><Button type="button" variant="primary" disabled={busy} onClick={() => begin('browser')}>{t('browserLogin')}</Button><Button type="button" variant="outline" disabled={busy} onClick={() => begin('device_code')}>{t('deviceLogin')}</Button><Button type="button" variant="outline" disabled={busy} onClick={() => { setAdding(false); setRenewId(undefined); setFlow(undefined); setError(undefined) }}>{t('cancel')}</Button></div></div> : null}
+    {signedIn && adding && !loginVisible ? <div className="codexSubscriptionFlow"><div className="codexSubscriptionActions">
+      <Button type="button" variant="primary" disabled={busy} onClick={() => begin('browser')}>{t('browserLogin')}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => begin('browser', { copyAddress: true })}>{t('copyLoginAddress')}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => begin('device_code')}>{t('deviceLogin')}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => { setAdding(false); setRenewId(undefined); setFlow(undefined); setError(undefined) }}>{t('cancel')}</Button>
+    </div></div> : null}
     {renewId === undefined ? loginContent : null}
   </div>
 }

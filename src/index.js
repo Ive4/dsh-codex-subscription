@@ -45,7 +45,7 @@ import { DshOAuthAccountVault } from './account-vault.js'
 import { openCodexAuthUrl } from './external-url.js'
 import { CodexLoginCoordinator, createCodexRpcHandler } from './login-coordinator.js'
 import { createCodexNetworkTransport } from './oauth-network.js'
-import { EXECUTION_MODE_FIELD, normalizeExecutionMode, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy } from './network-settings.js'
+import { EXECUTION_MODE_FIELD, normalizeExecutionMode, OPENAI_PROXY_ENABLED_FIELD, OPENAI_PROXY_FIELD, OPENAI_PROXY_LIMIT, parseOpenAIProxy, readOpenAIProxySettings } from './network-settings.js'
 import { createNativeConversation } from './native-conversation.js'
 import { createSubagentTokens } from './subagent-auth.js'
 import { createModels, openaiCodexProvider, openaiCodexSubscriptionProvider } from './pi-ai-runtime.js'
@@ -150,6 +150,7 @@ export function createSearchProviderSwitcher(loader) {
 
 const settingsFields = {
   [OPENAI_PROXY_FIELD]: z.transform(z.string().max(OPENAI_PROXY_LIMIT), parseOpenAIProxy).default(''),
+  [OPENAI_PROXY_ENABLED_FIELD]: z.boolean(),
   webProvidersManagedByDsh: z.boolean().default(false),
   webSearchFallbackProvider: z.string(),
   webFetchFallbackProvider: z.string(),
@@ -185,7 +186,10 @@ export function apply(ctx, config = {}) {
   if (!process.env.NODE_TEST_CONTEXT) diagnosticLog.attach(dshHomePath('state', 'codex-subscription', 'diagnostic-log.jsonl'))
   diagnosticLog.info('plugin', `loaded ${PACKAGE_VERSION}`, `DSH ${hostDshVersion() ?? 'unknown'}, node ${process.version}, ${process.platform}`)
   setAuthFailureLogger((message, detail) => diagnosticLog.error('auth', message, detail))
-  const configuredProxy = () => settings.get()[OPENAI_PROXY_FIELD]
+  const configuredProxy = () => {
+    const { openaiProxy, openaiProxyEnabled } = readOpenAIProxySettings(settings.get())
+    return openaiProxyEnabled ? openaiProxy : undefined
+  }
   const network = createCodexNetworkTransport({ configuredProxy })
   const diagnosticOperations = createDiagnosticOperations()
   ctx.effect(() => ctx.on?.('tools/result', (exec, result) => diagnosticOperations.tool(exec, result)), 'codex-subscription: operation evidence')
@@ -352,7 +356,7 @@ export function apply(ctx, config = {}) {
         reasoningCache: normalizeReasoningCache(settings.get().reasoningCache),
         [DEFAULT_REASONING_EFFORT_FIELD]: normalizeDefaultReasoningEffort(settings.get()[DEFAULT_REASONING_EFFORT_FIELD]),
         connectionMode: settings.get().connectionMode ?? 'sse',
-        [OPENAI_PROXY_FIELD]: configuredProxy() ?? '',
+        ...readOpenAIProxySettings(settings.get()),
         [EXECUTION_MODE_FIELD]: normalizeExecutionMode(settings.get()[EXECUTION_MODE_FIELD]),
         reviewModel: settings.get().reviewModel ?? 'session',
         remoteControl: settings.get().remoteControl ?? 'off',

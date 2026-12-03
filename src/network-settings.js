@@ -1,9 +1,20 @@
 export const OPENAI_PROXY_FIELD = 'openaiProxy'
+export const OPENAI_PROXY_ENABLED_FIELD = 'openaiProxyEnabled'
 export const OPENAI_PROXY_LIMIT = 512
+export const DEFAULT_OPENAI_PROXY = 'http://127.0.0.1:7890'
 export const EXECUTION_MODE_FIELD = 'executionMode'
 export const EXECUTION_MODES = Object.freeze(['dsh', 'codex-cli', 'codex-app-server'])
 
 export const normalizeExecutionMode = value => EXECUTION_MODES.includes(value) ? value : 'dsh'
+
+export function readOpenAIProxySettings(settings) {
+  const address = settings?.[OPENAI_PROXY_FIELD]
+  return {
+    [OPENAI_PROXY_FIELD]: address || DEFAULT_OPENAI_PROXY,
+    // Profiles saved before the switch enabled the override by storing an address.
+    [OPENAI_PROXY_ENABLED_FIELD]: settings?.[OPENAI_PROXY_ENABLED_FIELD] ?? Boolean(address),
+  }
+}
 
 export function codexProxyEnvironment(proxy, explicit) {
   return {

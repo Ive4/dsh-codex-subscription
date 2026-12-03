@@ -150,8 +150,7 @@ export const STYLE = `
 .codexSubscriptionCode{width:max-content;max-width:100%;font:600 16px/22px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.08em;overflow-wrap:anywhere}
 .codexSubscriptionError{font-size:13px;line-height:20px;color:var(--dsw-alias-state-error-primary)}
 .codexSubscriptionInput{width:100%;box-sizing:border-box}
-.codexSubscriptionProxyControls{display:flex;align-items:center;gap:8px;margin-top:6px}
-.codexSubscriptionProxyControls>.codexSubscriptionInput{min-width:0;flex:1}
+.codexSubscriptionProxyControls{margin-top:6px}
 .codexSubscriptionRecover{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .codexSubscriptionRecover .codexSubscriptionError{flex:1}
 .codexSubscriptionRecover button{flex:0 0 auto}

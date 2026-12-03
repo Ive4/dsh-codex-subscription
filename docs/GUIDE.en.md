@@ -21,7 +21,7 @@
 
 ### Network settings
 
-Open **Settings → Codex Subscription → Network**. Enter an HTTP or HTTPS proxy address such as `http://127.0.0.1:7890` under **OpenAI proxy**. The proxy must be reachable from the machine running DSH. The plugin gives this address priority for OpenAI and ChatGPT requests. Clear the field and save to return to the environment or system proxy settings.
+Open **Settings → Codex Subscription → Network**. **OpenAI proxy** defaults to `http://127.0.0.1:7890` and starts off. Turn it on to give that address priority for OpenAI and ChatGPT requests. The proxy must be reachable from the machine running DSH. Turning it off keeps the address and returns to the environment or system proxy settings. Edit the HTTP or HTTPS address while it is off to use the new address when you turn it on.
 
 **Main conversation mode** applies to the next main conversation request that uses a Codex subscription model.
 
@@ -70,6 +70,8 @@ Choose **Restore DSH default** in the menu to clear the saved selection in this 
 <a id="sign-in-and-quota-status"></a>
 
 ### Sign-in and quota status
+
+Under **Settings → Codex Subscription → Start → Add account**, select **Copy OpenAI sign-in address** to open the authorization link in a browser of your choice. You can copy the same address again while sign-in is pending. After authorization, the browser redirects to a local callback to return the result to DSH.
 
 Automatic account switching is **off by default**. With multiple ChatGPT accounts saved, enable **Switch accounts on failure** to recover after quota exhaustion or repeated capacity errors. It changes the active account for future requests in all conversations while ongoing requests can finish. Each step has at most three recovery retries, including at most one retry on the same account; exhausted recovery ends with the original error.
 
